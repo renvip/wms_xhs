@@ -1,9 +1,57 @@
 import os
 import json
 import uuid
+import threading
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from pathlib import Path
+
+
+class _IndexFileLock:
+    """
+    index.json 读写保护锁（可重入）。
+
+    背景：多用户同时完成生图时，create_record/update_record 并发执行
+    「读索引 → 修改 → 写回」，无锁时后写者会覆盖前写者，导致用户作品
+    记录丢失。
+
+    - 线程级：threading.RLock，同线程可重入（scan_and_sync_task_images
+      会先加锁再调 update_record），异线程互斥；
+    - 进程级：fcntl.flock（POSIX），覆盖 gunicorn 多 worker 场景；
+      仅最外层进入时加锁（同进程重复 flock 不同 fd 会死锁），
+      Windows 无 fcntl 时静默退化为仅线程锁。
+    """
+
+    def __init__(self, lock_file_path: str):
+        self._tlock = threading.RLock()
+        self._path = lock_file_path
+        self._depth = 0
+        self._fh = None
+
+    def __enter__(self):
+        self._tlock.acquire()
+        if self._depth == 0:
+            try:
+                self._fh = open(self._path, "w")
+                import fcntl
+                fcntl.flock(self._fh, fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                # Windows 或锁文件不可写：退化为仅线程锁
+                if self._fh:
+                    self._fh.close()
+                self._fh = None
+        self._depth += 1
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        if self._depth == 0 and self._fh is not None:
+            try:
+                import fcntl
+                fcntl.flock(self._fh, fcntl.LOCK_UN)
+            finally:
+                self._fh.close()
+                self._fh = None
+        self._tlock.release()
 
 
 class HistoryService:
@@ -15,6 +63,7 @@ class HistoryService:
         os.makedirs(self.history_dir, exist_ok=True)
 
         self.index_file = os.path.join(self.history_dir, "index.json")
+        self._index_lock = _IndexFileLock(os.path.join(self.history_dir, ".index.lock"))
         self._init_index()
 
     def _init_index(self):
@@ -30,8 +79,11 @@ class HistoryService:
             return {"records": []}
 
     def _save_index(self, index: Dict):
-        with open(self.index_file, "w", encoding="utf-8") as f:
+        # 原子写入：先写临时文件再 replace，防止进程中断留下损坏的半截 JSON
+        tmp_path = self.index_file + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(index, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, self.index_file)
 
     def _get_record_path(self, record_id: str) -> str:
         return os.path.join(self.history_dir, f"{record_id}.json")
@@ -65,19 +117,20 @@ class HistoryService:
         with open(record_path, "w", encoding="utf-8") as f:
             json.dump(record, f, ensure_ascii=False, indent=2)
 
-        index = self._load_index()
-        index["records"].insert(0, {
-            "id": record_id,
-            "title": topic,
-            "user_id": user_id,
-            "created_at": now,
-            "updated_at": now,
-            "status": "draft",
-            "thumbnail": None,
-            "page_count": len(outline.get("pages", [])),
-            "task_id": task_id
-        })
-        self._save_index(index)
+        with self._index_lock:
+            index = self._load_index()
+            index["records"].insert(0, {
+                "id": record_id,
+                "title": topic,
+                "user_id": user_id,
+                "created_at": now,
+                "updated_at": now,
+                "status": "draft",
+                "thumbnail": None,
+                "page_count": len(outline.get("pages", [])),
+                "task_id": task_id
+            })
+            self._save_index(index)
 
         return record_id
 
@@ -124,21 +177,22 @@ class HistoryService:
         with open(record_path, "w", encoding="utf-8") as f:
             json.dump(record, f, ensure_ascii=False, indent=2)
 
-        index = self._load_index()
-        for idx_record in index["records"]:
-            if idx_record["id"] == record_id:
-                idx_record["updated_at"] = now
-                if status:
-                    idx_record["status"] = status
-                if thumbnail:
-                    idx_record["thumbnail"] = thumbnail
-                if outline:
-                    idx_record["page_count"] = len(outline.get("pages", []))
-                if images is not None and images.get("task_id"):
-                    idx_record["task_id"] = images.get("task_id")
-                break
+        with self._index_lock:
+            index = self._load_index()
+            for idx_record in index["records"]:
+                if idx_record["id"] == record_id:
+                    idx_record["updated_at"] = now
+                    if status:
+                        idx_record["status"] = status
+                    if thumbnail:
+                        idx_record["thumbnail"] = thumbnail
+                    if outline:
+                        idx_record["page_count"] = len(outline.get("pages", []))
+                    if images is not None and images.get("task_id"):
+                        idx_record["task_id"] = images.get("task_id")
+                    break
 
-        self._save_index(index)
+            self._save_index(index)
         return True
 
     def delete_record(self, record_id: str) -> bool:
@@ -166,9 +220,10 @@ class HistoryService:
             return False
 
         # 更新索引
-        index = self._load_index()
-        index["records"] = [r for r in index["records"] if r["id"] != record_id]
-        self._save_index(index)
+        with self._index_lock:
+            index = self._load_index()
+            index["records"] = [r for r in index["records"] if r["id"] != record_id]
+            self._save_index(index)
 
         return True
 
@@ -186,7 +241,9 @@ class HistoryService:
             user_id: 用户 ID。传入时只返回该用户的记录（多用户隔离）；
                      None 表示不过滤（管理员查看全部）
         """
-        index = self._load_index()
+        # 加锁取一致性快照，过滤/分页在锁外做
+        with self._index_lock:
+            index = self._load_index()
         records = index.get("records", [])
 
         if user_id is not None:
@@ -209,7 +266,8 @@ class HistoryService:
         }
 
     def search_records(self, keyword: str, user_id: Optional[int] = None) -> List[Dict]:
-        index = self._load_index()
+        with self._index_lock:
+            index = self._load_index()
         records = index.get("records", [])
 
         if user_id is not None:
@@ -224,7 +282,8 @@ class HistoryService:
         return results
 
     def get_statistics(self, user_id: Optional[int] = None) -> Dict:
-        index = self._load_index()
+        with self._index_lock:
+            index = self._load_index()
         records = index.get("records", [])
 
         if user_id is not None:
@@ -280,7 +339,8 @@ class HistoryService:
             image_files.sort(key=get_index)
 
             # 查找关联的历史记录
-            index = self._load_index()
+            with self._index_lock:
+                index = self._load_index()
             record_id = None
             for rec in index.get("records", []):
                 # 通过遍历所有记录，找到 task_id 匹配的记录
