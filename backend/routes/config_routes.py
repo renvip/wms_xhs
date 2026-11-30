@@ -145,6 +145,8 @@ def create_config_blueprint():
             data = request.get_json()
             provider_type = data.get('type')
             provider_name = data.get('provider_name')
+            # purpose: text（默认，大纲文本测试）/ image（真实生一张小图验证链路）
+            purpose = data.get('purpose') or 'text'
 
             if not provider_type:
                 return jsonify({"success": False, "error": "缺少 type 参数"}), 400
@@ -153,7 +155,8 @@ def create_config_blueprint():
             config = {
                 'api_key': data.get('api_key'),
                 'base_url': data.get('base_url'),
-                'model': data.get('model')
+                'model': data.get('model'),
+                'endpoint_type': data.get('endpoint_type'),
             }
 
             # 如果没有提供 api_key，从配置文件读取
@@ -164,7 +167,7 @@ def create_config_blueprint():
                 return jsonify({"success": False, "error": "API Key 未配置"}), 400
 
             # 根据类型执行测试
-            result = _test_provider_connection(provider_type, config)
+            result = _test_provider_connection(provider_type, config, purpose=purpose)
             return jsonify(result), 200 if result['success'] else 400
 
         except Exception as e:
@@ -277,13 +280,14 @@ def _load_provider_config(provider_type: str, provider_name: str, config: dict) 
     return config
 
 
-def _test_provider_connection(provider_type: str, config: dict) -> dict:
+def _test_provider_connection(provider_type: str, config: dict, purpose: str = 'text') -> dict:
     """
     测试服务商连接
 
     Args:
         provider_type: 服务商类型
         config: 服务商配置
+        purpose: text=文本链路测试 / image=图片链路测试（openai_compatible 走真实小图生成）
 
     Returns:
         dict: 测试结果
@@ -297,6 +301,9 @@ def _test_provider_connection(provider_type: str, config: dict) -> dict:
         return _test_google_gemini(config, test_prompt)
 
     elif provider_type == 'openai_compatible':
+        # 图片服务商（chat 端点）必须真实生一张小图验证，跑文本测试证明不了生图链路
+        if purpose == 'image':
+            return _test_image_via_chat(config)
         return _test_openai_compatible(config, test_prompt)
 
     elif provider_type == 'image_api':
@@ -304,6 +311,64 @@ def _test_provider_connection(provider_type: str, config: dict) -> dict:
 
     else:
         raise ValueError(f"不支持的类型: {provider_type}")
+
+
+def _normalize_base_url(base_url) -> str:
+    """去除 base_url 末尾 /（及完整 /v1 段；rstrip 会把以 v/1 结尾的路径误截断）"""
+    if not base_url:
+        return ''
+    base_url = base_url.rstrip('/')
+    if base_url.endswith('/v1'):
+        base_url = base_url[:-3]
+    return base_url
+
+
+def _test_image_via_chat(config: dict) -> dict:
+    """通过 chat 端点真实生成一张最小图片，验证图片链路（消耗约一张图费用）"""
+    import requests
+
+    base_url = _normalize_base_url(config.get('base_url')) or 'https://api.openai.com'
+    endpoint = config.get('endpoint_type') or '/v1/chat/completions'
+    if not endpoint.startswith('/'):
+        endpoint = '/' + endpoint
+    url = f"{base_url}{endpoint}"
+
+    payload = {
+        "model": config.get('model') or 'gemini-3-pro-image-preview',
+        "messages": [{"role": "user", "content": "生成一张 64x64 的纯红色小图片"}],
+        "max_tokens": 4096,
+    }
+
+    response = requests.post(
+        url,
+        headers={
+            'Authorization': f"Bearer {config['api_key']}",
+            'Content-Type': 'application/json'
+        },
+        json=payload,
+        timeout=120
+    )
+
+    if response.status_code != 200:
+        raise Exception(f"HTTP {response.status_code}: {response.text[:200]}")
+
+    result = response.json()
+    content = (result.get('choices') or [{}])[0].get('message', {}).get('content', '')
+
+    if not content:
+        raise Exception("模型返回内容为空，无法确认图片链路")
+
+    # 图片三种返回形态：markdown 链接 / base64 data URL / 纯 URL
+    if '![' in content or 'data:image' in content or 'http' in content:
+        return {
+            "success": True,
+            "message": "连接成功！已真实生成一张测试图片，图片链路正常"
+        }
+
+    return {
+        "success": False,
+        "error": f"模型返回了文本而非图片，该端点可能不支持图片生成。响应片段: {content[:120]}"
+    }
 
 
 def _test_google_genai(config: dict) -> dict:
@@ -368,7 +433,7 @@ def _test_openai_compatible(config: dict, test_prompt: str) -> dict:
     """测试 OpenAI 兼容接口"""
     import requests
 
-    base_url = config['base_url'].rstrip('/').rstrip('/v1') if config.get('base_url') else 'https://api.openai.com'
+    base_url = _normalize_base_url(config.get('base_url')) or 'https://api.openai.com'
     url = f"{base_url}/v1/chat/completions"
 
     payload = {
@@ -400,7 +465,7 @@ def _test_image_api(config: dict) -> dict:
     """测试图片 API 连接"""
     import requests
 
-    base_url = config['base_url'].rstrip('/').rstrip('/v1') if config.get('base_url') else 'https://api.openai.com'
+    base_url = _normalize_base_url(config.get('base_url')) or 'https://api.openai.com'
     url = f"{base_url}/v1/models"
 
     response = requests.get(

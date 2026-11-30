@@ -132,7 +132,18 @@ providers:
     api_key: AIzaxxxxxxxxxxxxxxxxxxxxxxxxx
     model: gemini-3-pro-image-preview
     high_concurrency: false  # 高并发模式
+
+  # 智谱 CogView-3-Flash：免费文生图（每月自动续额度），可作备用/体验通道
+  # 注意：仅支持文生图（无参考图编辑），中文封面文字渲染弱于 Nano Banana Pro
+  zhipu_free:
+    type: image_api
+    api_key: <智谱开放平台 API Key，open.bigmodel.cn 注册获取>
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    model: cogview-3-flash
+    image_size: 2K
 ```
+
+> 图片服务商通用可选项：`response_format`（默认不发送；部分只认 b64_json 的服务商可设为 `b64_json`）。
 
 ### 高并发模式说明
 

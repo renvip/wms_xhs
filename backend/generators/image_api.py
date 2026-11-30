@@ -36,7 +36,11 @@ class ImageApiGenerator(ImageGeneratorBase):
     def __init__(self, config: Dict[str, Any]):
         super().__init__(config)
         logger.debug("初始化 ImageApiGenerator...")
-        self.base_url = config.get('base_url', 'https://api.example.com').rstrip('/').rstrip('/v1')
+        # 去除末尾 /v1（rstrip 会把以 v/1 结尾的路径误截断）
+        _base = config.get('base_url', 'https://api.example.com').rstrip('/')
+        if _base.endswith('/v1'):
+            _base = _base[:-3]
+        self.base_url = _base
         self.model = config.get('model', 'default-model')
         self.default_aspect_ratio = config.get('default_aspect_ratio', '3:4')
         self.image_size = config.get('image_size', '4K')
@@ -131,10 +135,15 @@ class ImageApiGenerator(ImageGeneratorBase):
         payload = {
             "model": model,
             "prompt": prompt,
-            "response_format": "b64_json",
             "aspect_ratio": aspect_ratio,
             "image_size": self.image_size
         }
+
+        # response_format 可配置：部分服务商（如智谱 CogView）不支持该参数或只返回 url。
+        # 默认不发送，由响应解析端同时兼容 b64_json 与 url 两种返回。
+        response_format = self.config.get('response_format', '')
+        if response_format:
+            payload["response_format"] = response_format
 
         # 收集所有参考图片
         all_reference_images = []
@@ -190,10 +199,10 @@ class ImageApiGenerator(ImageGeneratorBase):
         result = response.json()
         logger.debug(f"  API 响应: data 长度={len(result.get('data', []))}")
 
-        if "data" in result and len(result["data"]) > 0:
+        if "data" in result and len(result["data"]):
             item = result["data"][0]
 
-            if "b64_json" in item:
+            if "b64_json" in item and item["b64_json"]:
                 b64_data_uri = item["b64_json"]
                 if b64_data_uri.startswith('data:'):
                     b64_string = b64_data_uri.split(',', 1)[1]
@@ -203,14 +212,30 @@ class ImageApiGenerator(ImageGeneratorBase):
                 logger.info(f"✅ Image API 图片生成成功: {len(image_data)} bytes")
                 return image_data
 
+            # 兼容返回 url 的服务商（如智谱 CogView）：立即下载，URL 通常限时有效
+            if item.get("url"):
+                image_url = item["url"]
+                if image_url.startswith('data:'):
+                    b64_string = image_url.split(',', 1)[1]
+                    image_data = base64.b64decode(b64_string)
+                    logger.info(f"✅ Image API 图片生成成功(data URI): {len(image_data)} bytes")
+                    return image_data
+
+                logger.info(f"  返回为图片 URL，正在下载: {image_url[:100]}")
+                img_response = requests.get(image_url, timeout=120)
+                if img_response.status_code != 200:
+                    raise Exception(f"图片下载失败 (HTTP {img_response.status_code}): {image_url[:150]}")
+                image_data = img_response.content
+                logger.info(f"✅ Image API 图片下载成功: {len(image_data)} bytes")
+                return image_data
+
         logger.error(f"无法从响应中提取图片数据: {str(result)[:200]}")
         raise Exception(
-            f"图片数据提取失败：未找到 b64_json 数据。\n"
+            f"图片数据提取失败：未找到 b64_json 或 url 数据。\n"
             f"API响应片段: {str(result)[:500]}\n"
             "可能原因：\n"
             "1. API返回格式与预期不符\n"
-            "2. response_format 参数未生效\n"
-            "3. 该模型不支持 b64_json 格式\n"
+            "2. 该模型不支持当前请求参数\n"
             "建议：检查API文档确认返回格式要求"
         )
 

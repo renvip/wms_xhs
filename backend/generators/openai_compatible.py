@@ -69,8 +69,11 @@ class OpenAICompatibleGenerator(ImageGeneratorBase):
                 "解决方案：在系统设置页面编辑该服务商，填写 Base URL"
             )
 
-        # 规范化 base_url：去除末尾 /v1
-        self.base_url = self.base_url.rstrip('/').rstrip('/v1')
+        # 规范化 base_url：去除末尾 /v1（rstrip 会把以 v/1 结尾的路径误截断）
+        base_url = self.base_url.rstrip('/')
+        if base_url.endswith('/v1'):
+            base_url = base_url[:-3]
+        self.base_url = base_url
 
         # 默认模型
         self.default_model = config.get('model', 'dall-e-3')

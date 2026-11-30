@@ -50,6 +50,19 @@
 
     <!-- 主内容区 -->
     <main class="layout-main">
+      <!-- 刷新恢复横幅：上次生成被页面刷新中断 -->
+      <div v-if="store.resumedNotice" class="resume-banner" :class="store.resumedNotice">
+        <template v-if="store.resumedNotice === 'unfinished'">
+          <span>检测到上次生成被刷新中断，已完成 {{ store.progress.current }}/{{ store.progress.total }} 张，剩余页面可重试</span>
+          <RouterLink to="/result" class="resume-action">查看结果并重试</RouterLink>
+        </template>
+        <template v-else>
+          <span>上次生成任务已全部完成（{{ store.progress.total }} 张）</span>
+          <RouterLink to="/result" class="resume-action">查看结果</RouterLink>
+        </template>
+        <button class="resume-dismiss" title="关闭" @click="store.resumedNotice = null">✕</button>
+      </div>
+
       <RouterView v-slot="{ Component, route }">
         <component :is="Component" />
 
@@ -72,17 +85,20 @@
 <script setup lang="ts">
 import { RouterView, RouterLink, useRoute, useRouter } from 'vue-router'
 import { computed, onMounted } from 'vue'
-import { setupAutoSave } from './stores/generator'
+import { setupAutoSave, useGeneratorStore } from './stores/generator'
 import { useAuthStore } from './stores/auth'
 
 // 启用自动保存到 localStorage
-onMounted(() => {
+onMounted(async () => {
   setupAutoSave()
+  // 页面刷新后，若上次生成中断则与后端任务状态对账并提示恢复
+  await store.reconcileAfterRefresh()
 })
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const store = useGeneratorStore()
 
 // 登录页不显示侧边栏
 const showSidebar = computed(() => route.path !== '/login')
@@ -167,5 +183,53 @@ async function handleLogout() {
 .logout-btn:hover {
   color: var(--primary);
   background: var(--primary-fade);
+}
+
+/* 刷新恢复横幅（提升层级：避免被首页展示区等绝对定位元素遮挡） */
+.resume-banner {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 24px 0;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  background: #fff7e6;
+  border: 1px solid #ffd591;
+  color: #874d00;
+}
+
+.resume-banner.done {
+  background: #f6ffed;
+  border-color: #b7eb8f;
+  color: #237804;
+}
+
+.resume-action {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.resume-action:hover {
+  text-decoration: underline;
+}
+
+.resume-dismiss {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.resume-dismiss:hover {
+  background: rgba(0, 0, 0, 0.06);
 }
 </style>

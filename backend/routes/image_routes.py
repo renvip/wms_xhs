@@ -53,10 +53,11 @@ def create_image_blueprint():
             if not pages:
                 return jsonify({"success": False, "error": "Pages required"}), 400
 
-            # 计费/额度：自定义 Key 免费；订阅免费但有每日限额；平台 Key 按量预扣，失败退款
+            # 计费/额度：自定义 Key 免费；订阅免费但有每日限额；平台 Key 按量预扣，未完成退款
             image_count = len(pages)
             api_key_override = None
             charge_needed = False
+            subscribed_consumed = False
 
             if user.custom_api_key_image:
                 logger.info(f"User {user.username} using Custom Image API Key")
@@ -66,6 +67,7 @@ def create_image_blueprint():
                 if not ok:
                     return jsonify({"success": False, "error": err}), 402
                 billing.consume_subscription_quota(user.id, image_count)
+                subscribed_consumed = True
             else:
                 charge_needed = True
                 ok, err, _ = billing.charge_for_images(
@@ -88,8 +90,8 @@ def create_image_blueprint():
                 image_service = get_image_service()
 
             def generate():
-                """SSE 事件生成器（统计失败张数，流结束后按失败数退款）"""
-                failed_count = 0
+                """SSE 事件生成器（流结束后按未完成张数退款：失败页 + 刷新中断未尝试的页）"""
+                succeeded_count = 0
                 try:
                     for event in image_service.generate_images(
                         pages, task_id, full_outline,
@@ -99,20 +101,27 @@ def create_image_blueprint():
                         event_type = event["event"]
                         event_data = event["data"]
 
-                        if event_type == 'error':
-                            failed_count += 1
+                        if event_type == 'complete':
+                            succeeded_count += 1
 
                         yield f"event: {event_type}\n"
                         yield f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
                 finally:
-                    # 流结束（含客户端中途断开）时，按失败张数退款
-                    logger.info(f"SSE 流结束: task={task_id} failed={failed_count} charge_needed={charge_needed}")
-                    if charge_needed and failed_count > 0:
+                    # 流结束（含客户端中途断开刷新）时，按「预扣 - 已完成」退款
+                    not_completed = image_count - succeeded_count
+                    logger.info(
+                        f"SSE 流结束: task={task_id} ok={succeeded_count}/{image_count} "
+                        f"refund={not_completed} charge_needed={charge_needed} subscribed={subscribed_consumed}"
+                    )
+                    if not_completed > 0:
                         try:
-                            billing.refund_images(
-                                user.id, failed_count,
-                                f"Refund {failed_count} failed images (Task {task_id})"
-                            )
+                            if charge_needed:
+                                billing.refund_images(
+                                    user.id, not_completed,
+                                    f"Refund {not_completed} incomplete images (Task {task_id})"
+                                )
+                            elif subscribed_consumed:
+                                billing.refund_subscription_quota(user.id, not_completed)
                         except Exception:
                             logger.exception("退款执行失败")
 
@@ -309,8 +318,9 @@ def create_image_blueprint():
                     "error": "参数错误：task_id 和 pages 不能为空。\n请提供任务ID和要重试的页面列表。"
                 }), 400
 
-            # 计费/额度：自定义 Key 免费；订阅免费但有每日限额；平台 Key 按量预扣，失败退款
+            # 计费/额度：自定义 Key 免费；订阅免费但有每日限额；平台 Key 按量预扣，未完成退款
             charge_needed = False
+            subscribed_consumed = False
             if user.custom_api_key_image:
                 pass
             elif billing.is_subscribed(user):
@@ -318,6 +328,7 @@ def create_image_blueprint():
                 if not ok:
                     return jsonify({"success": False, "error": err}), 402
                 billing.consume_subscription_quota(user.id, len(pages))
+                subscribed_consumed = True
             else:
                 charge_needed = True
                 ok, err, _ = billing.charge_for_images(
@@ -326,27 +337,36 @@ def create_image_blueprint():
                 if not ok:
                     return jsonify({"success": False, "error": err}), 402
 
-            logger.info(f"🔄 批量重试失败图片: task={task_id}, 共 {len(pages)} 页")
+            charged_count = len(pages)
+            logger.info(f"🔄 批量重试失败图片: task={task_id}, 共 {charged_count} 页")
             image_service = get_image_service()
 
             def generate():
-                """SSE 事件生成器（统计失败张数，结束后按失败数退款）"""
-                failed_count = 0
-                for event in image_service.retry_failed_images(task_id, pages):
-                    event_type = event["event"]
-                    event_data = event["data"]
+                """SSE 事件生成器（流结束后按未完成张数退款，含中断未尝试的页）"""
+                succeeded_count = 0
+                try:
+                    for event in image_service.retry_failed_images(task_id, pages):
+                        event_type = event["event"]
+                        event_data = event["data"]
 
-                    if event_type == 'error':
-                        failed_count += 1
+                        if event_type == 'complete':
+                            succeeded_count += 1
 
-                    yield f"event: {event_type}\n"
-                    yield f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
-
-                if charge_needed and failed_count > 0:
-                    billing.refund_images(
-                        user.id, failed_count,
-                        f"Refund {failed_count} failed retries (Task {task_id})"
-                    )
+                        yield f"event: {event_type}\n"
+                        yield f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
+                finally:
+                    not_completed = charged_count - succeeded_count
+                    if not_completed > 0:
+                        try:
+                            if charge_needed:
+                                billing.refund_images(
+                                    user.id, not_completed,
+                                    f"Refund {not_completed} incomplete retries (Task {task_id})"
+                                )
+                            elif subscribed_consumed:
+                                billing.refund_subscription_quota(user.id, not_completed)
+                        except Exception:
+                            logger.exception("退款执行失败")
 
             return Response(
                 stream_with_context(generate()),

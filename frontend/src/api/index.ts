@@ -541,6 +541,25 @@ export async function getHistoryStats(): Promise<{
   return response.data
 }
 
+// 查询生成任务的内存态（已生成/失败页），用于页面刷新后恢复
+export async function getTaskState(taskId: string): Promise<{
+  success: boolean
+  state?: {
+    generated: Record<number, string>
+    failed: Record<number, string>
+    has_cover: boolean
+  }
+  error?: string
+}> {
+  try {
+    const response = await axios.get(`${API_BASE_URL}/task/${taskId}`)
+    return response.data
+  } catch (e: any) {
+    if (e.response?.data) return e.response.data
+    throw e
+  }
+}
+
 // 使用 POST 方式生成图片（更可靠）
 export async function generateImagesPost(
   pages: Page[],
@@ -696,6 +715,8 @@ export async function testConnection(config: {
   api_key?: string
   base_url?: string
   model: string
+  endpoint_type?: string
+  purpose?: 'text' | 'image'
 }): Promise<{
   success: boolean
   message?: string

@@ -95,6 +95,22 @@ def consume_subscription_quota(user_id: int, count: int):
     db.session.commit()
 
 
+def refund_subscription_quota(user_id: int, count: int):
+    """
+    退还订阅当日生图额度（SSE 中断/失败退款时调用），下限 0。
+
+    仅扣减今日计数器；若日期已滚动重置，最多减到 0，无副作用。
+    """
+    if count <= 0:
+        return
+    db.session.execute(text(
+        "UPDATE users SET "
+        "daily_images_used = MAX(COALESCE(daily_images_used, 0) - :count, 0) "
+        "WHERE id = :uid"
+    ), {"count": count, "uid": user_id})
+    db.session.commit()
+
+
 def fen_to_yuan_str(amount: int) -> str:
     """分转元，用于日志与用户提示（如 880 -> '8.80'）"""
     return f"{amount / 100:.2f}"

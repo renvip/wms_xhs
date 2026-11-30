@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import type { Page } from '../api'
+import { getTaskState, getImageUrl } from '../api'
 
 export interface GeneratedImage {
   index: number
@@ -37,6 +38,9 @@ export interface GeneratorState {
 
   // 历史记录ID
   recordId: string | null
+
+  // 刷新恢复提示：'unfinished'（有页未完成，可去结果页重试）/ 'done'（已全部完成）/ null
+  resumedNotice: 'unfinished' | 'done' | null
 
   // 用户上传的图片（用于图片生成参考）
   userImages: File[]
@@ -94,6 +98,7 @@ export const useGeneratorStore = defineStore('generator', {
       images: saved.images || [],
       taskId: saved.taskId || null,
       recordId: saved.recordId || null,
+      resumedNotice: null,  // 仅本次会话的横幅提示，不持久化
       userImages: []  // 不从 localStorage 恢复
     }
   },
@@ -219,11 +224,51 @@ export const useGeneratorStore = defineStore('generator', {
       }
     },
 
+    // 页面刷新后恢复：进度停在 generating 但 SSE 已随刷新断开，与后端任务内存态对账
+    async reconcileAfterRefresh() {
+      if (this.stage !== 'generating' || !this.taskId) return
+
+      try {
+        const res = await getTaskState(this.taskId)
+        const generated = res.success ? (res.state?.generated || {}) : null
+        const failed = res.success ? (res.state?.failed || {}) : null
+
+        let doneCount = 0
+        this.images.forEach(img => {
+          if (generated && generated[img.index] !== undefined) {
+            // 后端确认已生成：直接落结果
+            img.status = 'done'
+            img.url = getImageUrl(this.taskId!, generated[img.index], false)
+            delete img.error
+            doneCount++
+          } else if (generated && failed && failed[img.index] !== undefined) {
+            // 后端确认失败：标记可重试
+            img.status = 'error'
+            img.error = failed[img.index]
+            img.retryable = true
+          } else {
+            // 后端无记录（生成中断/后端重启过）：标记可重试
+            img.status = 'error'
+            img.error = '页面刷新导致生成中断，请重试'
+            img.retryable = true
+          }
+        })
+
+        this.progress.current = doneCount
+        this.progress.status = doneCount === this.images.length ? 'done' : 'error'
+        this.stage = 'result'
+        this.resumedNotice = doneCount === this.images.length ? 'done' : 'unfinished'
+      } catch (e) {
+        console.error('恢复生成状态失败:', e)
+      }
+    },
+
     // 完成生成
     finishGeneration(taskId: string) {
       this.taskId = taskId
       this.stage = 'result'
       this.progress.status = 'done'
+      this.resumedNotice = null
     },
 
     // 设置单个图片为重试中状态
@@ -268,6 +313,7 @@ export const useGeneratorStore = defineStore('generator', {
       this.images = []
       this.taskId = null
       this.recordId = null
+      this.resumedNotice = null
       this.userImages = []
       // 清除 localStorage
       localStorage.removeItem(STORAGE_KEY)
