@@ -2,10 +2,10 @@
 历史记录相关 API 路由
 
 包含功能：
-- 创建/获取/更新/删除历史记录 (CRUD)
+- 创建/获取/更新/删除历史记录 (CRUD，按用户隔离)
 - 搜索历史记录
 - 获取统计信息
-- 扫描和同步任务图片
+- 扫描和同步任务图片（仅管理员）
 - 打包下载图片
 """
 
@@ -14,7 +14,10 @@ import io
 import zipfile
 import logging
 from flask import Blueprint, request, jsonify, send_file
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.services.history import get_history_service
+from backend.models import User
+from .utils import admin_required
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +26,35 @@ def create_history_blueprint():
     """创建历史记录路由蓝图（工厂函数，支持多次调用）"""
     history_bp = Blueprint('history', __name__)
 
+    def _current_user() -> User:
+        """获取当前登录用户，不存在时抛出异常由路由处理"""
+        user = User.query.get(int(get_jwt_identity()))
+        if not user:
+            raise LookupError("用户不存在")
+        return user
+
+    def _owned_record(history_service, record_id: str, user: User):
+        """
+        读取历史记录并校验归属
+
+        - 记录不存在 → None
+        - 管理员可访问全部；普通用户只能访问自己的记录
+        - 无 user_id 的旧记录视为公共历史，仅管理员可访问
+        """
+        record = history_service.get_record(record_id)
+        if not record:
+            return None
+        if user.is_admin or record.get('user_id') == user.id:
+            return record
+        return None
+
     # ==================== CRUD 操作 ====================
 
     @history_bp.route('/history', methods=['POST'])
+    @jwt_required()
     def create_history():
         """
-        创建历史记录
+        创建历史记录（归属当前用户）
 
         请求体：
         - topic: 主题标题（必填）
@@ -40,6 +66,7 @@ def create_history_blueprint():
         - record_id: 新创建的记录 ID
         """
         try:
+            user = _current_user()
             data = request.get_json()
             topic = data.get('topic')
             outline = data.get('outline')
@@ -52,13 +79,15 @@ def create_history_blueprint():
                 }), 400
 
             history_service = get_history_service()
-            record_id = history_service.create_record(topic, outline, task_id)
+            record_id = history_service.create_record(topic, outline, task_id, user_id=user.id)
 
             return jsonify({
                 "success": True,
                 "record_id": record_id
             }), 200
 
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:
             error_msg = str(e)
             return jsonify({
@@ -67,9 +96,10 @@ def create_history_blueprint():
             }), 500
 
     @history_bp.route('/history', methods=['GET'])
+    @jwt_required()
     def list_history():
         """
-        获取历史记录列表（分页）
+        获取历史记录列表（分页，仅返回当前用户的记录；管理员可见全部）
 
         查询参数：
         - page: 页码（默认 1）
@@ -83,18 +113,25 @@ def create_history_blueprint():
         - total_pages: 总页数
         """
         try:
+            user = _current_user()
             page = int(request.args.get('page', 1))
             page_size = int(request.args.get('page_size', 20))
             status = request.args.get('status')
 
             history_service = get_history_service()
-            result = history_service.list_records(page, page_size, status)
+            # 管理员不传 user_id，可查看所有用户的记录
+            result = history_service.list_records(
+                page, page_size, status,
+                user_id=None if user.is_admin else user.id
+            )
 
             return jsonify({
                 "success": True,
                 **result
             }), 200
 
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:
             error_msg = str(e)
             return jsonify({
@@ -103,9 +140,10 @@ def create_history_blueprint():
             }), 500
 
     @history_bp.route('/history/<record_id>', methods=['GET'])
+    @jwt_required()
     def get_history(record_id):
         """
-        获取历史记录详情
+        获取历史记录详情（仅记录归属者或管理员）
 
         路径参数：
         - record_id: 记录 ID
@@ -115,8 +153,9 @@ def create_history_blueprint():
         - record: 完整的记录数据
         """
         try:
+            user = _current_user()
             history_service = get_history_service()
-            record = history_service.get_record(record_id)
+            record = _owned_record(history_service, record_id, user)
 
             if not record:
                 return jsonify({
@@ -129,6 +168,8 @@ def create_history_blueprint():
                 "record": record
             }), 200
 
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:
             error_msg = str(e)
             return jsonify({
@@ -137,9 +178,10 @@ def create_history_blueprint():
             }), 500
 
     @history_bp.route('/history/<record_id>', methods=['PUT'])
+    @jwt_required()
     def update_history(record_id):
         """
-        更新历史记录
+        更新历史记录（仅记录归属者或管理员）
 
         路径参数：
         - record_id: 记录 ID
@@ -154,6 +196,7 @@ def create_history_blueprint():
         - success: 是否成功
         """
         try:
+            user = _current_user()
             data = request.get_json()
             outline = data.get('outline')
             images = data.get('images')
@@ -161,6 +204,12 @@ def create_history_blueprint():
             thumbnail = data.get('thumbnail')
 
             history_service = get_history_service()
+            if not _owned_record(history_service, record_id, user):
+                return jsonify({
+                    "success": False,
+                    "error": f"更新历史记录失败：{record_id}\n可能原因：记录不存在或无权限"
+                }), 404
+
             success = history_service.update_record(
                 record_id,
                 outline=outline,
@@ -179,6 +228,8 @@ def create_history_blueprint():
                 "success": True
             }), 200
 
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:
             error_msg = str(e)
             return jsonify({
@@ -187,9 +238,10 @@ def create_history_blueprint():
             }), 500
 
     @history_bp.route('/history/<record_id>', methods=['DELETE'])
+    @jwt_required()
     def delete_history(record_id):
         """
-        删除历史记录
+        删除历史记录（仅记录归属者或管理员）
 
         路径参数：
         - record_id: 记录 ID
@@ -198,7 +250,14 @@ def create_history_blueprint():
         - success: 是否成功
         """
         try:
+            user = _current_user()
             history_service = get_history_service()
+            if not _owned_record(history_service, record_id, user):
+                return jsonify({
+                    "success": False,
+                    "error": f"删除历史记录失败：{record_id}\n可能原因：记录不存在或无权限"
+                }), 404
+
             success = history_service.delete_record(record_id)
 
             if not success:
@@ -211,6 +270,8 @@ def create_history_blueprint():
                 "success": True
             }), 200
 
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:
             error_msg = str(e)
             return jsonify({
@@ -221,9 +282,10 @@ def create_history_blueprint():
     # ==================== 搜索和统计 ====================
 
     @history_bp.route('/history/search', methods=['GET'])
+    @jwt_required()
     def search_history():
         """
-        搜索历史记录
+        搜索历史记录（仅返回当前用户的记录）
 
         查询参数：
         - keyword: 搜索关键词（必填）
@@ -233,6 +295,7 @@ def create_history_blueprint():
         - records: 匹配的记录列表
         """
         try:
+            user = _current_user()
             keyword = request.args.get('keyword', '')
 
             if not keyword:
@@ -242,13 +305,18 @@ def create_history_blueprint():
                 }), 400
 
             history_service = get_history_service()
-            results = history_service.search_records(keyword)
+            results = history_service.search_records(
+                keyword,
+                user_id=None if user.is_admin else user.id
+            )
 
             return jsonify({
                 "success": True,
                 "records": results
             }), 200
 
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:
             error_msg = str(e)
             return jsonify({
@@ -257,9 +325,10 @@ def create_history_blueprint():
             }), 500
 
     @history_bp.route('/history/stats', methods=['GET'])
+    @jwt_required()
     def get_history_stats():
         """
-        获取历史记录统计信息
+        获取历史记录统计信息（仅统计当前用户的记录）
 
         返回：
         - success: 是否成功
@@ -267,14 +336,19 @@ def create_history_blueprint():
         - by_status: 按状态分组的统计
         """
         try:
+            user = _current_user()
             history_service = get_history_service()
-            stats = history_service.get_statistics()
+            stats = history_service.get_statistics(
+                user_id=None if user.is_admin else user.id
+            )
 
             return jsonify({
                 "success": True,
                 **stats
             }), 200
 
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:
             error_msg = str(e)
             return jsonify({
@@ -282,9 +356,10 @@ def create_history_blueprint():
                 "error": f"获取历史记录统计失败。\n错误详情: {error_msg}"
             }), 500
 
-    # ==================== 扫描和同步 ====================
+    # ==================== 扫描和同步（仅管理员） ====================
 
     @history_bp.route('/history/scan/<task_id>', methods=['GET'])
+    @admin_required
     def scan_task(task_id):
         """
         扫描单个任务并同步图片列表
@@ -313,6 +388,7 @@ def create_history_blueprint():
             }), 500
 
     @history_bp.route('/history/scan-all', methods=['POST'])
+    @admin_required
     def scan_all_tasks():
         """
         扫描所有任务并同步图片列表
@@ -343,9 +419,10 @@ def create_history_blueprint():
     # ==================== 下载功能 ====================
 
     @history_bp.route('/history/<record_id>/download', methods=['GET'])
+    @jwt_required()
     def download_history_zip(record_id):
         """
-        下载历史记录的所有图片为 ZIP 文件
+        下载历史记录的所有图片为 ZIP 文件（仅记录归属者或管理员）
 
         路径参数：
         - record_id: 记录 ID
@@ -355,8 +432,9 @@ def create_history_blueprint():
         - 失败：JSON 错误信息
         """
         try:
+            user = _current_user()
             history_service = get_history_service()
-            record = history_service.get_record(record_id)
+            record = _owned_record(history_service, record_id, user)
 
             if not record:
                 return jsonify({
@@ -394,6 +472,8 @@ def create_history_blueprint():
                 download_name=filename
             )
 
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:
             error_msg = str(e)
             return jsonify({

@@ -40,7 +40,8 @@ class HistoryService:
         self,
         topic: str,
         outline: Dict,
-        task_id: Optional[str] = None
+        task_id: Optional[str] = None,
+        user_id: Optional[int] = None
     ) -> str:
         record_id = str(uuid.uuid4())
         now = datetime.now().isoformat()
@@ -48,6 +49,7 @@ class HistoryService:
         record = {
             "id": record_id,
             "title": topic,
+            "user_id": user_id,
             "created_at": now,
             "updated_at": now,
             "outline": outline,
@@ -67,6 +69,7 @@ class HistoryService:
         index["records"].insert(0, {
             "id": record_id,
             "title": topic,
+            "user_id": user_id,
             "created_at": now,
             "updated_at": now,
             "status": "draft",
@@ -173,10 +176,21 @@ class HistoryService:
         self,
         page: int = 1,
         page_size: int = 20,
-        status: Optional[str] = None
+        status: Optional[str] = None,
+        user_id: Optional[int] = None
     ) -> Dict:
+        """
+        分页列出历史记录
+
+        Args:
+            user_id: 用户 ID。传入时只返回该用户的记录（多用户隔离）；
+                     None 表示不过滤（管理员查看全部）
+        """
         index = self._load_index()
         records = index.get("records", [])
+
+        if user_id is not None:
+            records = [r for r in records if r.get("user_id") == user_id]
 
         if status:
             records = [r for r in records if r.get("status") == status]
@@ -194,9 +208,12 @@ class HistoryService:
             "total_pages": (total + page_size - 1) // page_size
         }
 
-    def search_records(self, keyword: str) -> List[Dict]:
+    def search_records(self, keyword: str, user_id: Optional[int] = None) -> List[Dict]:
         index = self._load_index()
         records = index.get("records", [])
+
+        if user_id is not None:
+            records = [r for r in records if r.get("user_id") == user_id]
 
         keyword_lower = keyword.lower()
         results = [
@@ -206,9 +223,12 @@ class HistoryService:
 
         return results
 
-    def get_statistics(self) -> Dict:
+    def get_statistics(self, user_id: Optional[int] = None) -> Dict:
         index = self._load_index()
         records = index.get("records", [])
+
+        if user_id is not None:
+            records = [r for r in records if r.get("user_id") == user_id]
 
         total = len(records)
         status_count = {}

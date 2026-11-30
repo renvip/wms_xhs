@@ -9,8 +9,10 @@ import time
 import base64
 import logging
 from flask import Blueprint, request, jsonify
-from backend.services.outline import get_outline_service
+from backend.services.outline import get_outline_service, OutlineService
 from .utils import log_request, log_error
+from flask_jwt_extended import jwt_required, get_jwt_identity
+from backend.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -20,27 +22,19 @@ def create_outline_blueprint():
     outline_bp = Blueprint('outline', __name__)
 
     @outline_bp.route('/outline', methods=['POST'])
+    @jwt_required()
     def generate_outline():
         """
         生成大纲（支持图片上传）
-
-        请求格式：
-        1. multipart/form-data（带图片文件）
-           - topic: 主题文本
-           - images: 图片文件列表
-
-        2. application/json（无图片或 base64 图片）
-           - topic: 主题文本
-           - images: base64 编码的图片数组（可选）
-
-        返回：
-        - success: 是否成功
-        - outline: 原始大纲文本
-        - pages: 解析后的页面列表
         """
         start_time = time.time()
 
         try:
+            user_id = int(get_jwt_identity())
+            user = User.query.get(user_id)
+            if not user:
+                return jsonify({"success": False, "error": "User not found"}), 404
+
             # 解析请求数据
             topic, images = _parse_outline_request()
 
@@ -56,7 +50,13 @@ def create_outline_blueprint():
 
             # 调用大纲生成服务
             logger.info(f"🔄 开始生成大纲，主题: {topic[:50]}...")
-            outline_service = get_outline_service()
+            
+            api_key_override = user.custom_api_key_text
+            if api_key_override:
+                outline_service = OutlineService(api_key=api_key_override)
+            else:
+                outline_service = get_outline_service()
+            
             result = outline_service.generate_outline(topic, images if images else None)
 
             # 记录结果

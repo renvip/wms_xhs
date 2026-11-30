@@ -1,16 +1,32 @@
 import logging
+import os
+import secrets
 import yaml
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 logger = logging.getLogger(__name__)
+
+# 加载项目根目录的 .env（真实环境变量优先于 .env 中的值）
+load_dotenv(Path(__file__).parent.parent / '.env')
 
 
 class Config:
     DEBUG = True
     HOST = '0.0.0.0'
     PORT = 12398
-    CORS_ORIGINS = ['http://localhost:5173', 'http://localhost:3000']
+    CORS_ORIGINS = ['http://localhost:5173', 'http://localhost:3000', 'http://localhost:8081']
     OUTPUT_DIR = 'output'
+    
+    # Database & Auth
+    SQLALCHEMY_DATABASE_URI = 'sqlite:///app.db'
+    SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # JWT 密钥：优先读取 .env / 环境变量（JWT_SECRET_KEY），用于固定密钥保证重启后登录态不失效；
+    # 都未设置时回退为随机密钥（每次重启后已登录用户需重新登录）
+    JWT_SECRET_KEY = os.environ.get('JWT_SECRET_KEY') or secrets.token_hex(32)
+    JWT_TOKEN_LOCATION = ['headers']
+    JWT_EXPIRATION_DELTA = 3600 * 24 * 7
 
     _image_providers_config = None
     _text_providers_config = None

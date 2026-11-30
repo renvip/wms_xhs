@@ -11,10 +11,10 @@ logger = logging.getLogger(__name__)
 
 
 class OutlineService:
-    def __init__(self):
+    def __init__(self, api_key: str = None):
         logger.debug("初始化 OutlineService...")
         self.text_config = self._load_text_config()
-        self.client = self._get_client()
+        self.client = self._get_client(api_key)
         self.prompt_template = self._load_prompt_template()
         logger.info(f"OutlineService 初始化完成，使用服务商: {self.text_config.get('active_provider')}")
 
@@ -51,7 +51,7 @@ class OutlineService:
             }
         }
 
-    def _get_client(self):
+    def _get_client(self, api_key_override: str = None):
         """根据配置获取客户端"""
         active_provider = self.text_config.get('active_provider', 'google_gemini')
         providers = self.text_config.get('providers', {})
@@ -74,7 +74,11 @@ class OutlineService:
                 "解决方案：在系统设置中选择一个可用的服务商"
             )
 
-        provider_config = providers.get(active_provider, {})
+        provider_config = providers.get(active_provider, {}).copy() # Copy to avoid mutating global config
+
+        if api_key_override:
+            logger.info("Using custom API Key override for Text Service")
+            provider_config['api_key'] = api_key_override
 
         if not provider_config.get('api_key'):
             logger.error(f"文本服务商 [{active_provider}] 未配置 API Key")

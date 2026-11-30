@@ -35,6 +35,15 @@ def create_api_blueprint():
     api_bp.register_blueprint(create_image_blueprint())
     api_bp.register_blueprint(create_history_blueprint())
     api_bp.register_blueprint(create_config_blueprint())
+    
+    from .auth import auth_bp
+    api_bp.register_blueprint(auth_bp, url_prefix='/auth')
+
+    from .billing import billing_bp
+    api_bp.register_blueprint(billing_bp, url_prefix='/billing')
+
+    from .admin_routes import create_admin_blueprint
+    api_bp.register_blueprint(create_admin_blueprint(), url_prefix='/admin')
 
     return api_bp
 

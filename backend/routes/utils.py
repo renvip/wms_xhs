@@ -6,8 +6,31 @@ API 路由工具函数
 
 import logging
 import traceback
+from functools import wraps
+
+from flask_jwt_extended import jwt_required, get_jwt_identity
 
 logger = logging.getLogger(__name__)
+
+
+def admin_required(fn):
+    """
+    管理员权限装饰器：要求已登录且 is_admin=True
+
+    - 401：未携带有效 Token
+    - 403：已登录但不是管理员
+    """
+    @wraps(fn)
+    @jwt_required()
+    def wrapper(*args, **kwargs):
+        from backend.models import User
+
+        user = User.query.get(int(get_jwt_identity()))
+        if not user or not user.is_admin:
+            return {"success": False, "error": "需要管理员权限"}, 403
+        return fn(*args, **kwargs)
+
+    return wrapper
 
 
 def log_request(endpoint: str, data: dict = None):

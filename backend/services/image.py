@@ -20,12 +20,13 @@ class ImageService:
     MAX_CONCURRENT = 15  # 最大并发数
     AUTO_RETRY_COUNT = 3  # 自动重试次数
 
-    def __init__(self, provider_name: str = None):
+    def __init__(self, provider_name: str = None, api_key: str = None):
         """
         初始化图片生成服务
 
         Args:
             provider_name: 服务商名称，如果为None则使用配置文件中的激活服务商
+            api_key: Optional API Key override
         """
         logger.debug("初始化 ImageService...")
 
@@ -35,6 +36,11 @@ class ImageService:
 
         logger.info(f"使用图片服务商: {provider_name}")
         provider_config = Config.get_image_provider_config(provider_name)
+
+        # Override API Key if provided
+        if api_key:
+            logger.info("Using custom API Key override")
+            provider_config['api_key'] = api_key
 
         # 创建生成器实例
         provider_type = provider_config.get('type', provider_name)

@@ -13,9 +13,12 @@ import os
 import json
 import base64
 import logging
-from flask import Blueprint, request, jsonify, Response, send_file
-from backend.services.image import get_image_service
+from flask import Blueprint, request, jsonify, Response, send_file, stream_with_context
+from backend.services.image import get_image_service, ImageService
+from backend.services import billing
 from .utils import log_request, log_error
+from flask_jwt_extended import jwt_required, get_jwt_identity
+from backend.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -27,66 +30,89 @@ def create_image_blueprint():
     # ==================== 图片生成 ====================
 
     @image_bp.route('/generate', methods=['POST'])
+    @jwt_required()
     def generate_images():
         """
         批量生成图片（SSE 流式返回）
 
-        请求体：
-        - pages: 页面列表（必填）
-        - task_id: 任务 ID
-        - full_outline: 完整大纲文本
-        - user_topic: 用户原始输入主题
-        - user_images: base64 编码的用户参考图片列表
-
-        返回：
-        SSE 事件流，包含以下事件类型：
-        - image: 单张图片生成完成
-        - error: 生成错误
-        - complete: 全部完成
+        计费：使用平台 Key 且未订阅时按 0.4 元/张预扣费，生成结束后按失败张数退款
         """
         try:
+            user_id = int(get_jwt_identity())
+            user = User.query.get(user_id)
+            if not user:
+                return jsonify({"success": False, "error": "User not found"}), 404
+
             data = request.get_json()
             pages = data.get('pages')
             task_id = data.get('task_id')
             full_outline = data.get('full_outline', '')
             user_topic = data.get('user_topic', '')
-
-            # 解析 base64 格式的用户参考图片
             user_images = _parse_base64_images(data.get('user_images', []))
 
+            if not pages:
+                return jsonify({"success": False, "error": "Pages required"}), 400
+
+            # 计费：自定义 Key 免费；平台 Key 按量预扣，失败退款
+            image_count = len(pages)
+            api_key_override = None
+            charge_needed = False
+
+            if user.custom_api_key_image:
+                logger.info(f"User {user.username} using Custom Image API Key")
+                api_key_override = user.custom_api_key_image
+            elif not billing.is_subscribed(user):
+                charge_needed = True
+                ok, err, _ = billing.charge_for_images(
+                    user.id, image_count, f"Generate {image_count} images (Task {task_id})"
+                )
+                if not ok:
+                    return jsonify({"success": False, "error": err}), 402
+
             log_request('/generate', {
-                'pages_count': len(pages) if pages else 0,
+                'pages_count': len(pages),
                 'task_id': task_id,
-                'user_topic': user_topic[:50] if user_topic else None,
-                'user_images': user_images
+                'user_id': user.id
             })
 
-            if not pages:
-                logger.warning("图片生成请求缺少 pages 参数")
-                return jsonify({
-                    "success": False,
-                    "error": "参数错误：pages 不能为空。\n请提供要生成的页面列表数据。"
-                }), 400
-
             logger.info(f"🖼️  开始图片生成任务: {task_id}, 共 {len(pages)} 页")
-            image_service = get_image_service()
+
+            if api_key_override:
+                image_service = ImageService(api_key=api_key_override)
+            else:
+                image_service = get_image_service()
 
             def generate():
-                """SSE 事件生成器"""
-                for event in image_service.generate_images(
-                    pages, task_id, full_outline,
-                    user_images=user_images if user_images else None,
-                    user_topic=user_topic
-                ):
-                    event_type = event["event"]
-                    event_data = event["data"]
+                """SSE 事件生成器（统计失败张数，流结束后按失败数退款）"""
+                failed_count = 0
+                try:
+                    for event in image_service.generate_images(
+                        pages, task_id, full_outline,
+                        user_images=user_images if user_images else None,
+                        user_topic=user_topic
+                    ):
+                        event_type = event["event"]
+                        event_data = event["data"]
 
-                    # 格式化为 SSE 格式
-                    yield f"event: {event_type}\n"
-                    yield f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
+                        if event_type == 'error':
+                            failed_count += 1
+
+                        yield f"event: {event_type}\n"
+                        yield f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
+                finally:
+                    # 流结束（含客户端中途断开）时，按失败张数退款
+                    logger.info(f"SSE 流结束: task={task_id} failed={failed_count} charge_needed={charge_needed}")
+                    if charge_needed and failed_count > 0:
+                        try:
+                            billing.refund_images(
+                                user.id, failed_count,
+                                f"Refund {failed_count} failed images (Task {task_id})"
+                            )
+                        except Exception:
+                            logger.exception("退款执行失败")
 
             return Response(
-                generate(),
+                stream_with_context(generate()),
                 mimetype='text/event-stream',
                 headers={
                     'Cache-Control': 'no-cache',
@@ -99,7 +125,7 @@ def create_image_blueprint():
             error_msg = str(e)
             return jsonify({
                 "success": False,
-                "error": f"图片生成异常。\n错误详情: {error_msg}\n建议：检查图片生成服务配置和后端日志"
+                "error": f"图片生成异常: {error_msg}"
             }), 500
 
     # ==================== 图片获取 ====================
@@ -162,9 +188,12 @@ def create_image_blueprint():
     # ==================== 重试和重新生成 ====================
 
     @image_bp.route('/retry', methods=['POST'])
+    @jwt_required()
     def retry_single_image():
         """
         重试生成单张失败的图片
+
+        计费：使用平台 Key 且未订阅时扣 0.4 元/张，失败自动退款
 
         请求体：
         - task_id: 任务 ID（必填）
@@ -176,6 +205,11 @@ def create_image_blueprint():
         - image_url: 新图片 URL
         """
         try:
+            user_id = int(get_jwt_identity())
+            user = User.query.get(user_id)
+            if not user:
+                return jsonify({"success": False, "error": "User not found"}), 404
+
             data = request.get_json()
             task_id = data.get('task_id')
             page = data.get('page')
@@ -183,7 +217,8 @@ def create_image_blueprint():
 
             log_request('/retry', {
                 'task_id': task_id,
-                'page_index': page.get('index') if page else None
+                'page_index': page.get('index') if page else None,
+                'user_id': user.id
             })
 
             if not task_id or not page:
@@ -193,6 +228,16 @@ def create_image_blueprint():
                     "error": "参数错误：task_id 和 page 不能为空。\n请提供任务ID和页面信息。"
                 }), 400
 
+            # 计费：自定义 Key 免费；平台 Key 按量扣费，失败退款
+            charge_needed = False
+            if not user.custom_api_key_image and not billing.is_subscribed(user):
+                charge_needed = True
+                ok, err, _ = billing.charge_for_images(
+                    user.id, 1, f"Retry image (Task {task_id}, page {page.get('index')})"
+                )
+                if not ok:
+                    return jsonify({"success": False, "error": err}), 402
+
             logger.info(f"🔄 重试生成图片: task={task_id}, page={page.get('index')}")
             image_service = get_image_service()
             result = image_service.retry_single_image(task_id, page, use_reference)
@@ -201,6 +246,8 @@ def create_image_blueprint():
                 logger.info(f"✅ 图片重试成功: {result.get('image_url')}")
             else:
                 logger.error(f"❌ 图片重试失败: {result.get('error')}")
+                if charge_needed:
+                    billing.refund_images(user.id, 1, f"Refund failed retry (Task {task_id}, page {page.get('index')})")
 
             return jsonify(result), 200 if result["success"] else 500
 
@@ -213,9 +260,12 @@ def create_image_blueprint():
             }), 500
 
     @image_bp.route('/retry-failed', methods=['POST'])
+    @jwt_required()
     def retry_failed_images():
         """
         批量重试失败的图片（SSE 流式返回）
+
+        计费：使用平台 Key 且未订阅时按 0.4 元/张预扣费，结束后按失败张数退款
 
         请求体：
         - task_id: 任务 ID（必填）
@@ -225,13 +275,19 @@ def create_image_blueprint():
         SSE 事件流
         """
         try:
+            user_id = int(get_jwt_identity())
+            user = User.query.get(user_id)
+            if not user:
+                return jsonify({"success": False, "error": "User not found"}), 404
+
             data = request.get_json()
             task_id = data.get('task_id')
             pages = data.get('pages')
 
             log_request('/retry-failed', {
                 'task_id': task_id,
-                'pages_count': len(pages) if pages else 0
+                'pages_count': len(pages) if pages else 0,
+                'user_id': user.id
             })
 
             if not task_id or not pages:
@@ -241,20 +297,40 @@ def create_image_blueprint():
                     "error": "参数错误：task_id 和 pages 不能为空。\n请提供任务ID和要重试的页面列表。"
                 }), 400
 
+            # 计费：自定义 Key 免费；平台 Key 按量预扣，失败退款
+            charge_needed = False
+            if not user.custom_api_key_image and not billing.is_subscribed(user):
+                charge_needed = True
+                ok, err, _ = billing.charge_for_images(
+                    user.id, len(pages), f"Retry {len(pages)} failed images (Task {task_id})"
+                )
+                if not ok:
+                    return jsonify({"success": False, "error": err}), 402
+
             logger.info(f"🔄 批量重试失败图片: task={task_id}, 共 {len(pages)} 页")
             image_service = get_image_service()
 
             def generate():
-                """SSE 事件生成器"""
+                """SSE 事件生成器（统计失败张数，结束后按失败数退款）"""
+                failed_count = 0
                 for event in image_service.retry_failed_images(task_id, pages):
                     event_type = event["event"]
                     event_data = event["data"]
 
+                    if event_type == 'error':
+                        failed_count += 1
+
                     yield f"event: {event_type}\n"
                     yield f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
 
+                if charge_needed and failed_count > 0:
+                    billing.refund_images(
+                        user.id, failed_count,
+                        f"Refund {failed_count} failed retries (Task {task_id})"
+                    )
+
             return Response(
-                generate(),
+                stream_with_context(generate()),
                 mimetype='text/event-stream',
                 headers={
                     'Cache-Control': 'no-cache',
@@ -271,9 +347,12 @@ def create_image_blueprint():
             }), 500
 
     @image_bp.route('/regenerate', methods=['POST'])
+    @jwt_required()
     def regenerate_image():
         """
         重新生成图片（即使成功的也可以重新生成）
+
+        计费：使用平台 Key 且未订阅时扣 0.4 元/张，失败自动退款
 
         请求体：
         - task_id: 任务 ID（必填）
@@ -287,6 +366,11 @@ def create_image_blueprint():
         - image_url: 新图片 URL
         """
         try:
+            user_id = int(get_jwt_identity())
+            user = User.query.get(user_id)
+            if not user:
+                return jsonify({"success": False, "error": "User not found"}), 404
+
             data = request.get_json()
             task_id = data.get('task_id')
             page = data.get('page')
@@ -296,7 +380,8 @@ def create_image_blueprint():
 
             log_request('/regenerate', {
                 'task_id': task_id,
-                'page_index': page.get('index') if page else None
+                'page_index': page.get('index') if page else None,
+                'user_id': user.id
             })
 
             if not task_id or not page:
@@ -305,6 +390,16 @@ def create_image_blueprint():
                     "success": False,
                     "error": "参数错误：task_id 和 page 不能为空。\n请提供任务ID和页面信息。"
                 }), 400
+
+            # 计费：自定义 Key 免费；平台 Key 按量扣费，失败退款
+            charge_needed = False
+            if not user.custom_api_key_image and not billing.is_subscribed(user):
+                charge_needed = True
+                ok, err, _ = billing.charge_for_images(
+                    user.id, 1, f"Regenerate image (Task {task_id}, page {page.get('index')})"
+                )
+                if not ok:
+                    return jsonify({"success": False, "error": err}), 402
 
             logger.info(f"🔄 重新生成图片: task={task_id}, page={page.get('index')}")
             image_service = get_image_service()
@@ -318,6 +413,8 @@ def create_image_blueprint():
                 logger.info(f"✅ 图片重新生成成功: {result.get('image_url')}")
             else:
                 logger.error(f"❌ 图片重新生成失败: {result.get('error')}")
+                if charge_needed:
+                    billing.refund_images(user.id, 1, f"Refund failed regeneration (Task {task_id}, page {page.get('index')})")
 
             return jsonify(result), 200 if result["success"] else 500
 

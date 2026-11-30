@@ -11,7 +11,8 @@ import logging
 from pathlib import Path
 import yaml
 from flask import Blueprint, request, jsonify
-from .utils import prepare_providers_for_response
+from flask_jwt_extended import jwt_required
+from .utils import prepare_providers_for_response, admin_required
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ def create_config_blueprint():
     # ==================== 配置读写 ====================
 
     @config_bp.route('/config', methods=['GET'])
+    @jwt_required()
     def get_config():
         """
         获取当前配置
@@ -76,6 +78,7 @@ def create_config_blueprint():
             }), 500
 
     @config_bp.route('/config', methods=['POST'])
+    @admin_required
     def update_config():
         """
         更新配置
@@ -122,6 +125,7 @@ def create_config_blueprint():
     # ==================== 连接测试 ====================
 
     @config_bp.route('/config/test', methods=['POST'])
+    @admin_required
     def test_connection():
         """
         测试服务商连接

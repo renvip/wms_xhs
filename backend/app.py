@@ -4,8 +4,12 @@ from pathlib import Path
 from flask import Flask, send_from_directory
 from flask_cors import CORS
 from backend.config import Config
+from flask_migrate import Migrate
+from flask_jwt_extended import JWTManager
 from backend.routes import register_routes
+from backend.database import db
 
+logger = logging.getLogger(__name__)
 
 def setup_logging():
     """配置日志系统"""
@@ -55,11 +59,24 @@ def create_app():
 
     app.config.from_object(Config)
 
+    # 初始化扩展（数据库、迁移、JWT 认证）
+    db.init_app(app)
+    Migrate(app, db)
+    JWTManager(app)
+
+    # 开发环境下自动建表（生产环境请使用 flask migrate）
+    with app.app_context():
+        import backend.models  # noqa: F401  确保模型已注册
+        db.create_all()
+        _ensure_sqlite_columns()
+        _bootstrap_admin_user()
+        _seed_default_plans()
+
     CORS(app, resources={
         r"/api/*": {
             "origins": Config.CORS_ORIGINS,
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-            "allow_headers": ["Content-Type"],
+            "allow_headers": ["Content-Type", "Authorization"],
         }
     })
 
@@ -94,6 +111,69 @@ def create_app():
             }
 
     return app
+
+
+def _ensure_sqlite_columns():
+    """SQLite 不支持 create_all 增量加列，对已有表补齐新增字段"""
+    from sqlalchemy import text
+    from backend.database import db
+
+    migrations = {
+        'users': [
+            ("is_admin", "ALTER TABLE users ADD COLUMN is_admin BOOLEAN DEFAULT 0"),
+        ],
+        'gift_codes': [
+            ("batch_no", "ALTER TABLE gift_codes ADD COLUMN batch_no VARCHAR(32)"),
+        ],
+    }
+
+    for table, columns in migrations.items():
+        existing = [
+            row[1] for row in db.session.execute(text(f"PRAGMA table_info({table})")).fetchall()
+        ]
+        if not existing:
+            continue  # 表不存在（create_all 刚建好，无需处理）
+        for column_name, ddl in columns:
+            if column_name not in existing:
+                logger.info(f"数据库迁移: 为 {table} 添加列 {column_name}")
+                db.session.execute(text(ddl))
+    db.session.commit()
+
+
+def _bootstrap_admin_user():
+    """保证系统至少有一个管理员：若没有任何管理员，将最早注册的用户提升为管理员"""
+    from backend.database import db
+    from backend.models import User
+
+    if User.query.filter_by(is_admin=True).first():
+        return
+    first_user = User.query.order_by(User.id.asc()).first()
+    if first_user:
+        first_user.is_admin = True
+        db.session.commit()
+        logger.info(f"已将用户 [{first_user.username}] 提升为管理员")
+
+
+def _seed_default_plans():
+    """套餐表为空时写入默认套餐（价格可在管理后台随时调整）"""
+    from backend.database import db
+    from backend.models import Plan
+
+    if Plan.query.count() > 0:
+        return
+
+    default_plans = [
+        Plan(name='月度订阅', type='SUBSCRIPTION', price=9.9, value=30, sort_order=1),
+        Plan(name='季度订阅', type='SUBSCRIPTION', price=25, value=90, sort_order=2),
+        Plan(name='半年订阅', type='SUBSCRIPTION', price=45, value=180, sort_order=3),
+        Plan(name='年度订阅', type='SUBSCRIPTION', price=88, value=365, sort_order=4),
+        Plan(name='充值 ¥10', type='BALANCE', price=10, value=10, sort_order=5),
+        Plan(name='充值 ¥50', type='BALANCE', price=50, value=50, sort_order=6),
+        Plan(name='充值 ¥100', type='BALANCE', price=100, value=100, sort_order=7),
+    ]
+    db.session.add_all(default_plans)
+    db.session.commit()
+    logger.info(f"已写入 {len(default_plans)} 个默认套餐")
 
 
 def _validate_config_on_startup(logger):
