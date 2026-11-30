@@ -8,6 +8,7 @@
       </div>
       <div style="display: flex; gap: 10px;">
         <button
+          v-if="auth.isAdmin"
           class="btn"
           @click="handleScanAll"
           :disabled="isScanning"
@@ -128,12 +129,14 @@ import {
   searchHistory,
   deleteHistory,
   getHistory,
+  getAuthHeaders,
   type HistoryRecord,
   regenerateImage as apiRegenerateImage,
   updateHistory,
   scanAllTasks
 } from '../api'
 import { useGeneratorStore } from '../stores/generator'
+import { useAuthStore } from '../stores/auth'
 
 // 引入组件
 import StatsOverview from '../components/history/StatsOverview.vue'
@@ -144,6 +147,7 @@ import OutlineModal from '../components/history/OutlineModal.vue'
 const router = useRouter()
 const route = useRoute()
 const store = useGeneratorStore()
+const auth = useAuthStore()
 
 // 数据状态
 const records = ref<HistoryRecord[]>([])
@@ -347,13 +351,29 @@ function downloadImage(filename: string, index: number) {
 }
 
 /**
- * 打包下载所有图片
+ * 打包下载所有图片（需带 JWT，改用 fetch + blob 触发下载）
  */
-function downloadAllImages() {
+async function downloadAllImages() {
   if (!viewingRecord.value) return
-  const link = document.createElement('a')
-  link.href = `/api/history/${viewingRecord.value.id}/download`
-  link.click()
+  try {
+    const response = await fetch(`/api/history/${viewingRecord.value.id}/download`, {
+      headers: getAuthHeaders()
+    })
+    if (!response.ok) {
+      alert('下载失败：' + (await response.text()).slice(0, 100))
+      return
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${viewingRecord.value.title || 'images'}.zip`
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    console.error('打包下载失败:', e)
+    alert('下载失败，请重试')
+  }
 }
 
 /**

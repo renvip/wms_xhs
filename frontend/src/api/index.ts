@@ -2,6 +2,230 @@ import axios from 'axios'
 
 const API_BASE_URL = '/api'
 
+// ==================== 用户认证 ====================
+
+const TOKEN_KEY = 'redink_token'
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
+export function setToken(token: string) {
+  localStorage.setItem(TOKEN_KEY, token)
+}
+
+export function clearToken() {
+  localStorage.removeItem(TOKEN_KEY)
+}
+
+// 供 fetch 调用（SSE 流式接口）手动附带鉴权头
+export function getAuthHeaders(): Record<string, string> {
+  const token = getToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+// 请求拦截器：自动附带 JWT Token
+axios.interceptors.request.use((config) => {
+  const token = getToken()
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+})
+
+// 响应拦截器：登录态失效时清除 Token 并跳转登录页
+axios.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      clearToken()
+      if (!window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login'
+      }
+    }
+    return Promise.reject(error)
+  }
+)
+
+export interface AuthUser {
+  id: number
+  username: string
+  balance: number
+  subscription_end: string | null
+  is_admin: boolean
+  custom_api_key_text: string | null
+  custom_api_key_image: string | null
+}
+
+export async function authLogin(
+  username: string,
+  password: string
+): Promise<{ access_token: string; user: AuthUser }> {
+  const response = await axios.post(`${API_BASE_URL}/auth/login`, { username, password })
+  return response.data
+}
+
+export async function authRegister(username: string, password: string): Promise<void> {
+  await axios.post(`${API_BASE_URL}/auth/register`, { username, password })
+}
+
+export async function authMe(): Promise<AuthUser> {
+  const response = await axios.get(`${API_BASE_URL}/auth/me`)
+  return response.data
+}
+
+export async function authUpdateMe(data: {
+  custom_api_key_text?: string
+  custom_api_key_image?: string
+}): Promise<void> {
+  await axios.put(`${API_BASE_URL}/auth/me`, data)
+}
+
+export async function redeemGiftCode(code: string): Promise<{
+  msg: string
+  balance: number
+  subscription_end: string | null
+}> {
+  const response = await axios.post(`${API_BASE_URL}/billing/cards/redeem`, { code })
+  return response.data
+}
+
+export interface TransactionRecord {
+  id: number
+  amount: number
+  description: string | null
+  created_at: string
+}
+
+export async function getTransactions(): Promise<TransactionRecord[]> {
+  const response = await axios.get(`${API_BASE_URL}/billing/transactions`)
+  return response.data
+}
+
+// ==================== 套餐 ====================
+
+export interface Plan {
+  id: number
+  name: string
+  type: 'SUBSCRIPTION' | 'BALANCE'
+  price: number
+  value: number
+  active?: boolean
+  sort_order?: number
+}
+
+// 公开接口：上架中的套餐（前台展示价格）
+export async function getPlans(): Promise<Plan[]> {
+  const response = await axios.get(`${API_BASE_URL}/billing/plans`)
+  return response.data.plans
+}
+
+// ==================== 管理后台 ====================
+
+export async function getAdminPlans(): Promise<Plan[]> {
+  const response = await axios.get(`${API_BASE_URL}/admin/plans`)
+  return response.data.plans
+}
+
+export async function createPlan(data: {
+  name: string
+  type: 'SUBSCRIPTION' | 'BALANCE'
+  price: number
+  value: number
+  sort_order?: number
+}): Promise<Plan> {
+  const response = await axios.post(`${API_BASE_URL}/admin/plans`, data)
+  return response.data.plan
+}
+
+export async function updatePlan(planId: number, data: Partial<Omit<Plan, 'id'>>): Promise<Plan> {
+  const response = await axios.put(`${API_BASE_URL}/admin/plans/${planId}`, data)
+  return response.data.plan
+}
+
+export async function deletePlan(planId: number): Promise<void> {
+  await axios.delete(`${API_BASE_URL}/admin/plans/${planId}`)
+}
+
+export interface CardGenerateResult {
+  success: boolean
+  batch_no: string
+  type: string
+  value: number
+  count: number
+  codes: string[]
+}
+
+export async function generateCards(data: {
+  count: number
+  plan_id?: number
+  type?: 'SUBSCRIPTION' | 'BALANCE'
+  value?: number
+}): Promise<CardGenerateResult> {
+  const response = await axios.post(`${API_BASE_URL}/admin/cards/generate`, data)
+  return response.data
+}
+
+export interface AdminCard {
+  id: number
+  code: string
+  type: string
+  value: number
+  status: string
+  batch_no: string | null
+  used_by_id: number | null
+  used_at: string | null
+  created_at: string
+}
+
+export async function getAdminCards(params: {
+  page?: number
+  page_size?: number
+  status?: string
+  batch_no?: string
+}): Promise<{ total: number; page: number; page_size: number; cards: AdminCard[] }> {
+  const response = await axios.get(`${API_BASE_URL}/admin/cards`, { params })
+  return response.data
+}
+
+// 下载礼品卡 CSV（需带鉴权头，用 fetch + blob 触发浏览器下载）
+export async function exportCardsCsv(batchNo?: string): Promise<void> {
+  const params = new URLSearchParams()
+  if (batchNo) params.set('batch_no', batchNo)
+  const response = await fetch(
+    `${API_BASE_URL}/admin/cards/export?${params.toString()}`,
+    { headers: getAuthHeaders() }
+  )
+  if (!response.ok) {
+    throw new Error(await parseResponseError(response))
+  }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `giftcards_${batchNo || 'all'}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+export interface AdminUser {
+  id: number
+  username: string
+  balance: number
+  subscription_active: boolean
+  subscription_end: string | null
+  is_admin: boolean
+  created_at: string
+}
+
+export async function getAdminUsers(params: {
+  page?: number
+  page_size?: number
+}): Promise<{ total: number; page: number; page_size: number; users: AdminUser[] }> {
+  const response = await axios.get(`${API_BASE_URL}/admin/users`, { params })
+  return response.data
+}
+
 export interface Page {
   index: number
   type: 'cover' | 'content' | 'summary'
@@ -22,6 +246,19 @@ export interface ProgressEvent {
   total?: number
   image_url?: string
   message?: string
+}
+
+// 解析 fetch 响应中的错误信息（如 402 余额不足、401 未登录）
+async function parseResponseError(response: Response): Promise<string> {
+  try {
+    const data = await response.json()
+    if (data?.error) {
+      return data.error
+    }
+  } catch {
+    // 响应体不是 JSON，使用默认信息
+  }
+  return `请求失败（HTTP ${response.status}）`
 }
 
 export interface FinishEvent {
@@ -104,6 +341,7 @@ export async function retryFailedImages(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...getAuthHeaders()
       },
       body: JSON.stringify({
         task_id: taskId,
@@ -112,7 +350,7 @@ export async function retryFailedImages(
     })
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
+      throw new Error(await parseResponseError(response))
     }
 
     const reader = response.body?.getReader()
@@ -319,6 +557,7 @@ export async function generateImagesPost(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...getAuthHeaders()
       },
       body: JSON.stringify({
         pages,
@@ -330,7 +569,7 @@ export async function generateImagesPost(
     })
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
+      throw new Error(await parseResponseError(response))
     }
 
     const reader = response.body?.getReader()
