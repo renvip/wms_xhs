@@ -12,9 +12,11 @@
 """
 
 import logging
-from datetime import datetime
+import os
+from datetime import datetime, timedelta, timezone
 
 from flask import current_app
+from sqlalchemy import text
 
 from backend.database import db
 from backend.models import User, Transaction
@@ -23,6 +25,74 @@ logger = logging.getLogger(__name__)
 
 # 平台按量计费单价（分/张，即 ¥0.40），前端设置页展示的计费说明需与此保持一致
 IMAGE_UNIT_PRICE = 40
+
+# 订阅用户每日免费生图限额（张，发起即计含失败），北京时间 0 点重置；
+# 0 表示不限制。可经环境变量 SUBSCRIPTION_DAILY_LIMIT 调整。
+# 背景：订阅 9.9 元/月不限量会被恶意刷量导致 API 成本倒挂，必须设上限。
+SUBSCRIPTION_DAILY_LIMIT = int(os.environ.get('SUBSCRIPTION_DAILY_LIMIT', '50'))
+
+_CN_TZ = timezone(timedelta(hours=8))
+
+
+def _beijing_today() -> str:
+    """当前北京时间日期（YYYY-MM-DD），用于每日额度滚动重置"""
+    return datetime.now(_CN_TZ).strftime('%Y-%m-%d')
+
+
+def check_subscription_daily_quota(user: User, count: int) -> tuple:
+    """
+    订阅用户每日生图额度检查（发起生成前调用）。
+
+    仅订阅用户的免费路径需要检查；按量用户受余额约束、自定义 Key 用户
+    消耗自己的额度，均不检查。
+
+    Returns:
+        (ok, error_msg) — 超限时 error_msg 为面向用户的中文提示
+    """
+    limit = SUBSCRIPTION_DAILY_LIMIT
+    if limit <= 0:
+        return True, None
+
+    today = _beijing_today()
+    used = user.daily_images_used if user.daily_usage_date == today else 0
+    remaining = limit - used
+
+    if remaining <= 0:
+        msg = (
+            f"今日订阅免费额度已用完（每日 {limit} 张，北京时间 0 点重置）。\n"
+            f"可在「系统设置」填写自己的图片 API Key 继续生成（不限量），"
+            f"或使用余额按量计费（¥{fen_to_yuan_str(IMAGE_UNIT_PRICE)}/张）。"
+        )
+        logger.warning(f"订阅每日额度超限: user={user.username} used={used} limit={limit}")
+        return False, msg
+
+    if count > remaining:
+        msg = (
+            f"本次需生成 {count} 张，超过今日剩余额度（剩 {remaining} 张，每日 {limit} 张）。\n"
+            f"请减少页数，或填写自己的图片 API Key（不限量）。"
+        )
+        logger.warning(f"订阅每日额度不足: user={user.username} 需 {count} 剩 {remaining}")
+        return False, msg
+
+    return True, None
+
+
+def consume_subscription_quota(user_id: int, count: int):
+    """
+    累计订阅用户当日生图用量（发起即计，失败也计——第三方 API 调用成本已发生）。
+
+    原子 SQL：日期不匹配时直接重置为本次用量（相当于滚动归零），
+    避免并发请求下读-改-写的竞态。
+    """
+    today = _beijing_today()
+    db.session.execute(text(
+        "UPDATE users SET "
+        "daily_usage_date = :today, "
+        "daily_images_used = CASE WHEN daily_usage_date = :today "
+        "THEN COALESCE(daily_images_used, 0) + :count ELSE :count END "
+        "WHERE id = :uid"
+    ), {"today": today, "count": count, "uid": user_id})
+    db.session.commit()
 
 
 def fen_to_yuan_str(amount: int) -> str:

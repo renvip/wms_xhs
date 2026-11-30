@@ -54,6 +54,8 @@ export interface AuthUser {
   balance: number
   subscription_end: string | null
   is_admin: boolean
+  /** 订阅用户每日生图额度（北京时间 0 点重置） */
+  daily_quota?: { used: number; limit: number }
   custom_api_key_text: string | null
   custom_api_key_image: string | null
 }
@@ -230,6 +232,14 @@ export async function getAdminUsers(params: {
   page_size?: number
 }): Promise<{ total: number; page: number; page_size: number; users: AdminUser[] }> {
   const response = await axios.get(`${API_BASE_URL}/admin/users`, { params })
+  return response.data
+}
+
+/** 管理员重置用户密码（用户忘记密码时的兜底手段） */
+export async function resetUserPassword(userId: number, newPassword: string): Promise<{ success: boolean; msg?: string }> {
+  const response = await axios.post(`${API_BASE_URL}/admin/users/${userId}/reset_password`, {
+    new_password: newPassword
+  })
   return response.data
 }
 

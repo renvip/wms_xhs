@@ -30,6 +30,10 @@ class User(db.Model):
     subscription_end = db.Column(db.DateTime, nullable=True)
     is_admin = db.Column(db.Boolean, default=False)
 
+    # 订阅用户每日生图用量（防成本倒挂）：按北京时间日期滚动重置
+    daily_images_used = db.Column(db.Integer, default=0)
+    daily_usage_date = db.Column(db.String(10), nullable=True)  # 'YYYY-MM-DD'（北京时间）
+
     # Custom API Keys
     custom_api_key_text = db.Column(db.String(256), nullable=True)
     custom_api_key_image = db.Column(db.String(256), nullable=True)

@@ -4,6 +4,7 @@ from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identi
 from backend.database import db
 from backend.extensions import limiter
 from backend.models import User
+from backend.services import billing
 from datetime import timedelta
 
 auth_bp = Blueprint('auth', __name__)
@@ -80,12 +81,20 @@ def me():
         db.session.commit()
         return jsonify({"msg": "Profile updated"}), 200
 
+    # 订阅每日生图额度（前端「我的账户」展示今日剩余）；仅订阅有效时有意义
+    today = billing._beijing_today()
+    daily_used = user.daily_images_used if user.daily_usage_date == today else 0
+
     return jsonify({
         "id": user.id,
         "username": user.username,
         "balance": user.balance,
         "subscription_end": user.subscription_end,
         "is_admin": bool(user.is_admin),
+        "daily_quota": {
+            "used": daily_used,
+            "limit": billing.SUBSCRIPTION_DAILY_LIMIT,
+        },
         "custom_api_key_text": user.custom_api_key_text,
         "custom_api_key_image": user.custom_api_key_image
     }), 200

@@ -183,7 +183,7 @@
 
         <table class="admin-table">
           <thead>
-            <tr><th>ID</th><th>用户名</th><th>余额</th><th>订阅状态</th><th>角色</th><th>注册时间</th></tr>
+            <tr><th>ID</th><th>用户名</th><th>余额</th><th>订阅状态</th><th>角色</th><th>注册时间</th><th>操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="user in users" :key="user.id">
@@ -199,6 +199,9 @@
                 <span :class="user.is_admin ? 'badge-admin' : ''">{{ user.is_admin ? '管理员' : '普通用户' }}</span>
               </td>
               <td>{{ formatDateTime(user.created_at) }}</td>
+              <td class="table-actions">
+                <button class="btn btn-small" @click="handleResetPassword(user)">重置密码</button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -261,6 +264,7 @@ import {
   getAdminCards,
   exportCardsCsv,
   getAdminUsers,
+  resetUserPassword,
   type Plan,
   type AdminCard,
   type AdminUser,
@@ -429,6 +433,23 @@ async function loadUsers(page = 1) {
   users.value = result.users
   usersTotal.value = result.total
   usersPage.value = result.page
+}
+
+/** 管理员重置用户密码（prompt 输入新密码，二次确认） */
+async function handleResetPassword(user: AdminUser) {
+  const newPassword = window.prompt(`为用户 [${user.username}] 设置新密码（至少 6 位）：`)
+  if (!newPassword) return
+  if (newPassword.length < 6) {
+    alert('新密码至少 6 位')
+    return
+  }
+  if (!window.confirm(`确认将用户 [${user.username}] 的密码重置为上述新密码？`)) return
+  try {
+    await resetUserPassword(user.id, newPassword)
+    alert(`用户 [${user.username}] 密码已重置`)
+  } catch (e: any) {
+    alert('重置失败：' + (e.response?.data?.error || e.message || '未知错误'))
+  }
 }
 
 function formatDateTime(dateStr: string | null): string {

@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime
 
 from flask import Blueprint, request, jsonify, Response
+from werkzeug.security import generate_password_hash
 from backend.database import db
 from backend.models import User, Plan, GiftCode, Transaction
 from .utils import admin_required
@@ -254,6 +255,27 @@ def create_admin_blueprint():
                 "created_at": u.created_at,
             } for u in pagination.items],
         }), 200
+
+    @admin_bp.route('/users/<int:user_id>/reset_password', methods=['POST'])
+    @admin_required
+    def reset_user_password(user_id: int):
+        """管理员重置用户密码（用户忘密码时的兜底手段）
+
+        注意：已签发的 JWT 在到期前仍然有效（无状态 token）。
+        如需立即踢出用户，未来可引入 token 版本号机制。
+        """
+        user = User.query.get(user_id)
+        if not user:
+            return jsonify({"success": False, "error": "用户不存在"}), 404
+
+        data = request.get_json() or {}
+        new_password = (data.get('new_password') or '').strip()
+        if len(new_password) < 6:
+            return jsonify({"success": False, "error": "新密码至少 6 位"}), 400
+
+        user.password_hash = generate_password_hash(new_password)
+        db.session.commit()
+        return jsonify({"success": True, "msg": f"用户 [{user.username}] 密码已重置"}), 200
 
     return admin_bp
 

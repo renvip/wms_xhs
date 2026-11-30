@@ -130,6 +130,8 @@ def _ensure_sqlite_columns():
     migrations = {
         'users': [
             ("is_admin", "ALTER TABLE users ADD COLUMN is_admin BOOLEAN DEFAULT 0"),
+            ("daily_images_used", "ALTER TABLE users ADD COLUMN daily_images_used INTEGER DEFAULT 0"),
+            ("daily_usage_date", "ALTER TABLE users ADD COLUMN daily_usage_date VARCHAR(10)"),
         ],
         'gift_codes': [
             ("batch_no", "ALTER TABLE gift_codes ADD COLUMN batch_no VARCHAR(32)"),

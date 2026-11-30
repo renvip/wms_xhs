@@ -61,6 +61,12 @@
                 <template v-else>未订阅</template>
               </span>
             </div>
+            <div class="stat-item" v-if="auth.isSubscribed && auth.user.daily_quota">
+              <span class="stat-label">今日生图额度</span>
+              <span class="stat-value">
+                已用 {{ auth.user.daily_quota.used }} / {{ auth.user.daily_quota.limit }} 张（北京时间 0 点重置）
+              </span>
+            </div>
           </div>
 
           <!-- 计费说明 -->
