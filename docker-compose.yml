@@ -4,6 +4,8 @@ services:
     container_name: redink
     ports:
       - "12398:12398"
+    env_file:
+      - .env   # 提供固定的 JWT_SECRET_KEY（模板见 .env.example）
     volumes:
       # 持久化数据目录
       - ./history:/app/history

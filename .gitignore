@@ -43,7 +43,7 @@ dist-ssr/
 *~
 .DS_Store
 
-# Environment variables (legacy, no longer used)
+# Environment variables（.env 存放 JWT 密钥等敏感配置，模板见 .env.example）
 .env
 .env.local
 .env.*.local
@@ -58,6 +58,9 @@ history/*
 .gemini/
 /image_providers.yaml
 /text_providers.yaml
+
+# Local SQLite database (user data)
+instance/
 
 # Logs
 *.log
