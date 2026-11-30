@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 万木生品牌 logo：绿底新芽 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2FBF6E"/>
+      <stop offset="1" stop-color="#0C7A3E"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <g fill="#FFFFFF">
+    <!-- 左叶 -->
+    <path d="M256 312 C 196 302 162 258 160 202 C 218 208 252 252 256 312 Z"/>
+    <!-- 右叶 -->
+    <path d="M256 264 C 316 254 350 210 352 154 C 294 160 260 204 256 264 Z"/>
+    <!-- 顶芽 -->
+    <path d="M256 246 C 238 216 238 188 256 158 C 274 188 274 216 256 246 Z"/>
+    <!-- 茎 -->
+    <path d="M256 408 C 254 356 255 306 256 252 L 256 252" fill="none" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round"/>
+    <!-- 地面弧线 -->
+    <path d="M150 424 Q 256 384 362 424" fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round" opacity="0.9"/>
+  </g>
+</svg>

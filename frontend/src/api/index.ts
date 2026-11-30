@@ -4,7 +4,7 @@ const API_BASE_URL = '/api'
 
 // ==================== 用户认证 ====================
 
-const TOKEN_KEY = 'redink_token'
+const TOKEN_KEY = 'wms_token'
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)

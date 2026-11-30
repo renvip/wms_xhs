@@ -1,16 +1,14 @@
 name: Build and Push Docker Image
 
+# 仅在打 tag（v*）或手动触发时构建发布镜像，日常 push 不触发
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
   workflow_dispatch:
 
 env:
-  DOCKER_USERNAME: histonemax
-  IMAGE_NAME: redink
+  IMAGE_NAME: wms-xhs
 
 jobs:
   build-and-push:
@@ -26,21 +24,20 @@ jobs:
       - name: 登录 Docker Hub
         uses: docker/login-action@v3
         with:
-          username: ${{ env.DOCKER_USERNAME }}
+          # 需在仓库 Secrets 中配置 DOCKERHUB_USERNAME / DOCKER_PASSWORD
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: 提取 Docker 元数据
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=ref,event=branch
-            type=ref,event=pr
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest
 
       - name: 构建并推送 Docker 镜像
         uses: docker/build-push-action@v5

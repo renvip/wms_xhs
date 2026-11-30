@@ -44,7 +44,7 @@ def setup_logging():
 def create_app():
     # 设置日志
     logger = setup_logging()
-    logger.info("🚀 正在启动 红墨 AI图文生成器...")
+    logger.info("🚀 正在启动 万木生 AI图文生成器...")
 
     # 检查是否存在前端构建产物（Docker 环境）
     frontend_dist = Path(__file__).parent.parent / 'frontend' / 'dist'
@@ -109,7 +109,7 @@ def create_app():
         @app.route('/')
         def index():
             return {
-                "message": "红墨 AI图文生成器 API",
+                "message": "万木生 AI图文生成器 API",
                 "version": "0.1.0",
                 "endpoints": {
                     "health": "/api/health",

@@ -1,7 +1,8 @@
 services:
-  redink:
-    image: histonemax/redink:latest
-    container_name: redink
+  wms:
+    build: .
+    image: wms-xhs:latest
+    container_name: wms
     ports:
       - "12398:12398"
     env_file:

@@ -3,8 +3,8 @@
     <!-- 侧边栏 Sidebar（登录页隐藏） -->
     <aside v-if="showSidebar" class="layout-sidebar">
       <div class="logo-area">
-        <img src="/logo.png" alt="红墨" class="logo-icon" />
-        <span class="logo-text">红墨</span>
+        <img src="/logo.svg" alt="万木生" class="logo-icon" />
+        <span class="logo-text">万木生</span>
       </div>
 
       <nav class="nav-menu">
@@ -57,7 +57,7 @@
         <footer v-if="route.path !== '/'" class="global-footer">
           <div class="footer-content">
             <div class="footer-text">
-              © 2025 <a href="https://github.com/HisMax/RedInk" target="_blank" rel="noopener noreferrer">RedInk</a> by 默子 (Histone)
+              © 2025 万木生
             </div>
             <div class="footer-license">
               Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>

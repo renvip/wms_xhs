@@ -2,8 +2,8 @@
   <div class="auth-page">
     <div class="auth-card card">
       <div class="auth-logo">
-        <img src="/logo.png" alt="红墨" class="auth-logo-icon" />
-        <span class="auth-logo-text">红墨</span>
+        <img src="/logo.svg" alt="万木生" class="auth-logo-icon" />
+        <span class="auth-logo-text">万木生</span>
       </div>
       <p class="auth-slogan">一句话，生成小红书图文</p>
 
