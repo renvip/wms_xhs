@@ -7,6 +7,9 @@ FROM node:22-slim AS frontend-builder
 
 WORKDIR /app/frontend
 
+# pnpm 11 需 libatomic.so.1，node:22-slim 默认没有，构建会报 exit 127
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
+
 # 安装 pnpm
 RUN npm install -g pnpm
 
