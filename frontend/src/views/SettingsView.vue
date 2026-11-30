@@ -18,9 +18,9 @@
         <div v-else class="plans-grid">
           <div v-for="plan in plans" :key="plan.id" class="plan-item">
             <div class="plan-name">{{ plan.name }}</div>
-            <div class="plan-price">¥{{ plan.price.toFixed(2) }}</div>
+            <div class="plan-price">¥{{ (plan.price / 100).toFixed(2) }}</div>
             <div class="plan-value">
-              {{ plan.type === 'SUBSCRIPTION' ? `订阅 ${plan.value} 天` : `到账 ¥${plan.value.toFixed(2)}` }}
+              {{ plan.type === 'SUBSCRIPTION' ? `订阅 ${plan.value} 天` : `到账 ¥${(plan.value / 100).toFixed(2)}` }}
             </div>
           </div>
         </div>
@@ -49,7 +49,7 @@
             <div class="stat-item">
               <span class="stat-label">余额</span>
               <span class="stat-value" :class="{ 'text-primary': !auth.isSubscribed }">
-                ¥{{ auth.user.balance.toFixed(2) }}
+                ¥{{ (auth.user.balance / 100).toFixed(2) }}
               </span>
             </div>
             <div class="stat-item">
@@ -65,7 +65,7 @@
 
           <!-- 计费说明 -->
           <p class="billing-tip">
-            使用平台服务按量计费：每生成一张图片扣除 ¥{{ IMAGE_UNIT_PRICE }}。
+            使用平台服务按量计费：每生成一张图片扣除 ¥{{ (IMAGE_UNIT_PRICE / 100).toFixed(2) }}。
             填写自己的 API Key 后将使用你自己的额度，不再扣费。
           </p>
 
@@ -226,7 +226,8 @@ import { getPlans, type Plan } from '../api'
  */
 
 // 平台按量计费单价（与后端 image_routes.py 保持一致）
-const IMAGE_UNIT_PRICE = 0.4
+// 平台按量计费单价（分/张，即 ¥0.40），需与 backend/services/billing.py 保持一致
+const IMAGE_UNIT_PRICE = 40
 
 const auth = useAuthStore()
 

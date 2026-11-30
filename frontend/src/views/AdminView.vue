@@ -38,8 +38,8 @@
             <tr v-for="plan in plans" :key="plan.id">
               <td>{{ plan.name }}</td>
               <td>{{ plan.type === 'SUBSCRIPTION' ? '订阅' : '充值' }}</td>
-              <td>¥{{ plan.price.toFixed(2) }}</td>
-              <td>{{ plan.type === 'SUBSCRIPTION' ? plan.value + ' 天' : '¥' + plan.value.toFixed(2) }}</td>
+              <td>¥{{ yuan(plan.price) }}</td>
+              <td>{{ plan.type === 'SUBSCRIPTION' ? plan.value + ' 天' : '¥' + yuan(plan.value) }}</td>
               <td>
                 <span :class="plan.active ? 'badge-active' : 'badge-off'">
                   {{ plan.active ? '上架' : '下架' }}
@@ -75,7 +75,7 @@
             <select v-model.number="genPlanId" class="input">
               <option :value="null">手动指定类型/面值</option>
               <option v-for="p in plans" :key="p.id" :value="p.id">
-                {{ p.name }}（{{ p.type === 'SUBSCRIPTION' ? p.value + '天' : '¥' + p.value }}）
+                {{ p.name }}（{{ p.type === 'SUBSCRIPTION' ? p.value + '天' : '¥' + yuan(p.value) }}）
               </option>
             </select>
           </div>
@@ -107,7 +107,7 @@
           <div class="result-meta">
             <span>批次号：<b>{{ lastResult.batch_no }}</b></span>
             <span>类型：{{ lastResult.type === 'SUBSCRIPTION' ? '订阅' : '余额' }}</span>
-            <span>面值：{{ lastResult.type === 'SUBSCRIPTION' ? lastResult.value + ' 天' : '¥' + lastResult.value }}</span>
+            <span>面值：{{ lastResult.type === 'SUBSCRIPTION' ? lastResult.value + ' 天' : '¥' + yuan(lastResult.value) }}</span>
             <span>数量：{{ lastResult.count }}</span>
           </div>
           <textarea class="input codes-textarea" readonly :value="lastResult.codes.join('\n')"></textarea>
@@ -153,7 +153,7 @@
             <tr v-for="card in cards" :key="card.id">
               <td class="mono">{{ card.code }}</td>
               <td>{{ card.type === 'SUBSCRIPTION' ? '订阅' : '余额' }}</td>
-              <td>{{ card.type === 'SUBSCRIPTION' ? card.value + ' 天' : '¥' + card.value.toFixed(2) }}</td>
+              <td>{{ card.type === 'SUBSCRIPTION' ? card.value + ' 天' : '¥' + yuan(card.value) }}</td>
               <td>
                 <span :class="card.status === 'UNUSED' ? 'badge-active' : 'badge-off'">
                   {{ card.status === 'UNUSED' ? '未使用' : '已使用' }}
@@ -189,7 +189,7 @@
             <tr v-for="user in users" :key="user.id">
               <td>{{ user.id }}</td>
               <td>{{ user.username }}</td>
-              <td>¥{{ user.balance.toFixed(2) }}</td>
+              <td>¥{{ yuan(user.balance) }}</td>
               <td>
                 <span :class="user.subscription_active ? 'badge-active' : 'badge-off'">
                   {{ user.subscription_active ? '有效' : '无' }}
@@ -269,7 +269,16 @@ import {
 
 /**
  * 管理后台：套餐管理 / 批量发卡（对接发卡平台）/ 礼品卡列表 / 用户列表
+ *
+ * 金额约定：后端与数据库一律存「分」（integer），本页表单以「元」输入，
+ * 提交前 ×100（toFen），展示时 ÷100（yuan）。
  */
+
+/** 分 → 元字符串（展示用，如 880 -> '8.80'） */
+const yuan = (fen: number) => (fen / 100).toFixed(2)
+
+/** 元 → 分（提交用；SUBSCRIPTION 的天数不转换，由调用方判断） */
+const toFen = (y: number) => Math.round(y * 100)
 
 const tabs = [
   { key: 'plans', label: '套餐管理' },
@@ -295,8 +304,15 @@ async function loadPlans() {
 function openPlanForm(plan?: Plan) {
   editingPlan.value = plan || null
   planFormError.value = ''
+  // 回显：后端存分，表单按元编辑（SUBSCRIPTION 的 value 是天数，不转换）
   planForm.value = plan
-    ? { name: plan.name, type: plan.type, price: plan.price, value: plan.value, sort_order: plan.sort_order || 0 }
+    ? {
+        name: plan.name,
+        type: plan.type,
+        price: plan.price / 100,
+        value: plan.type === 'SUBSCRIPTION' ? plan.value : plan.value / 100,
+        sort_order: plan.sort_order || 0
+      }
     : { name: '', type: 'SUBSCRIPTION', price: 9.9, value: 30, sort_order: (plans.value.length + 1) * 10 }
   showPlanForm.value = true
 }
@@ -308,8 +324,9 @@ async function savePlan() {
     const data = {
       name: planForm.value.name,
       type: planForm.value.type,
-      price: planForm.value.price,
-      value: planForm.value.value,
+      // 提交换算为分：price 恒为分；value 仅 BALANCE 为分（SUBSCRIPTION 是天数）
+      price: toFen(planForm.value.price),
+      value: planForm.value.type === 'SUBSCRIPTION' ? planForm.value.value : toFen(planForm.value.value),
       sort_order: planForm.value.sort_order
     }
     if (editingPlan.value) {
@@ -356,7 +373,8 @@ async function handleGenerate() {
       count: genCount.value,
       ...(genPlanId.value
         ? { plan_id: genPlanId.value }
-        : { type: genType.value, value: genValue.value })
+        // 手动指定面值：BALANCE 输入元 → 提交分；SUBSCRIPTION 输入天数，不转换
+        : { type: genType.value, value: genType.value === 'SUBSCRIPTION' ? genValue.value : toFen(genValue.value) })
     })
   } catch (e: any) {
     genError.value = e.response?.data?.error || e.message || '生成失败'

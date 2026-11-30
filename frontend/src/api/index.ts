@@ -50,6 +50,7 @@ axios.interceptors.response.use(
 export interface AuthUser {
   id: number
   username: string
+  /** 余额，单位：分（展示时 /100 转元） */
   balance: number
   subscription_end: string | null
   is_admin: boolean
@@ -83,6 +84,7 @@ export async function authUpdateMe(data: {
 
 export async function redeemGiftCode(code: string): Promise<{
   msg: string
+  /** 兑换后余额，单位：分 */
   balance: number
   subscription_end: string | null
 }> {
@@ -92,6 +94,7 @@ export async function redeemGiftCode(code: string): Promise<{
 
 export interface TransactionRecord {
   id: number
+  /** 金额，单位：分（负数扣费、正数充值/退款） */
   amount: number
   description: string | null
   created_at: string
@@ -108,7 +111,9 @@ export interface Plan {
   id: number
   name: string
   type: 'SUBSCRIPTION' | 'BALANCE'
+  /** 售价，单位：分 */
   price: number
+  /** SUBSCRIPTION: 天数；BALANCE: 到账金额（分） */
   value: number
   active?: boolean
   sort_order?: number
@@ -170,6 +175,7 @@ export interface AdminCard {
   id: number
   code: string
   type: string
+  /** BALANCE: 面值（分）；SUBSCRIPTION: 天数 */
   value: number
   status: string
   batch_no: string | null
@@ -211,6 +217,7 @@ export async function exportCardsCsv(batchNo?: string): Promise<void> {
 export interface AdminUser {
   id: number
   username: string
+  /** 余额，单位：分 */
   balance: number
   subscription_active: boolean
   subscription_end: string | null

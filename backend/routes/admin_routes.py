@@ -33,6 +33,12 @@ def create_admin_blueprint():
     @admin_bp.route('/plans', methods=['POST'])
     @admin_required
     def create_plan():
+        """
+        新建套餐。
+
+        金额单位：分（integer）—— SUBSCRIPTION 的 value 为天数，BALANCE 的 value/price 为分；
+        前端表单以元输入，提交前 ×100。
+        """
         data = request.get_json() or {}
         name = (data.get('name') or '').strip()
         plan_type = data.get('type')
@@ -41,14 +47,19 @@ def create_admin_blueprint():
 
         if not name or plan_type not in ('SUBSCRIPTION', 'BALANCE'):
             return jsonify({"success": False, "error": "参数错误：需要 name 和合法的 type"}), 400
-        if price is None or value is None or price <= 0 or value <= 0:
+
+        try:
+            price, value = int(price), int(value)
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "价格与面值必须为整数（分/天）"}), 400
+        if price <= 0 or value <= 0:
             return jsonify({"success": False, "error": "价格与面值必须大于 0"}), 400
 
         plan = Plan(
             name=name,
             type=plan_type,
-            price=float(price),
-            value=float(value),
+            price=price,
+            value=value,
             active=bool(data.get('active', True)),
             sort_order=int(data.get('sort_order', 0)),
         )
@@ -59,6 +70,7 @@ def create_admin_blueprint():
     @admin_bp.route('/plans/<int:plan_id>', methods=['PUT'])
     @admin_required
     def update_plan(plan_id: int):
+        """更新套餐（金额单位：分 / 天，integer）"""
         plan = Plan.query.get(plan_id)
         if not plan:
             return jsonify({"success": False, "error": "套餐不存在"}), 404
@@ -71,13 +83,21 @@ def create_admin_blueprint():
                 return jsonify({"success": False, "error": "type 不合法"}), 400
             plan.type = data['type']
         if 'price' in data:
-            if data['price'] is None or float(data['price']) <= 0:
+            try:
+                price = int(data['price'])
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": "价格必须为整数（分）"}), 400
+            if price <= 0:
                 return jsonify({"success": False, "error": "价格必须大于 0"}), 400
-            plan.price = float(data['price'])
+            plan.price = price
         if 'value' in data:
-            if data['value'] is None or float(data['value']) <= 0:
+            try:
+                value = int(data['value'])
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": "面值必须为整数（分/天）"}), 400
+            if value <= 0:
                 return jsonify({"success": False, "error": "面值必须大于 0"}), 400
-            plan.value = float(data['value'])
+            plan.value = value
         if 'active' in data:
             plan.active = bool(data['active'])
         if 'sort_order' in data:
@@ -108,7 +128,7 @@ def create_admin_blueprint():
         - count: 生成数量（1-500，默认 1）
         - plan_id: 关联套餐（推荐，自动使用套餐类型/面值）
         - type: 手动指定类型 BALANCE / SUBSCRIPTION（未传 plan_id 时必填）
-        - value: 手动指定面值（未传 plan_id 时必填）
+        - value: 手动指定面值（BALANCE 为分、SUBSCRIPTION 为天数；未传 plan_id 时必填）
         """
         data = request.get_json() or {}
         count = int(data.get('count', 1))
@@ -123,9 +143,12 @@ def create_admin_blueprint():
             card_type, value = plan.type, plan.value
         else:
             card_type, value = data.get('type'), data.get('value')
-            if card_type not in ('BALANCE', 'SUBSCRIPTION') or not value or float(value) <= 0:
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                value = 0
+            if card_type not in ('BALANCE', 'SUBSCRIPTION') or value <= 0:
                 return jsonify({"success": False, "error": "需要 plan_id 或合法的 type/value"}), 400
-            value = float(value)
 
         batch_no = datetime.utcnow().strftime('%Y%m%d') + '-' + uuid.uuid4().hex[:8]
         codes = []
@@ -236,6 +259,7 @@ def create_admin_blueprint():
 
 
 def _plan_to_dict(p: Plan) -> dict:
+    # price/value 单位：分（BALANCE）或天（SUBSCRIPTION）
     return {
         "id": p.id,
         "name": p.name,

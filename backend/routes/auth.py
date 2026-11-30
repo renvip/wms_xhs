@@ -2,12 +2,18 @@ from flask import Blueprint, request, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
 from backend.database import db
+from backend.extensions import limiter
 from backend.models import User
 from datetime import timedelta
 
 auth_bp = Blueprint('auth', __name__)
 
+# 按客户端 IP 限流，防止注册滥发与密码暴力破解
+REGISTER_LIMIT = "5 per minute"
+LOGIN_LIMIT = "8 per minute"
+
 @auth_bp.route('/register', methods=['POST'])
+@limiter.limit(REGISTER_LIMIT)
 def register():
     data = request.get_json()
     username = data.get('username')
@@ -33,6 +39,7 @@ def register():
     return jsonify({"msg": "User registered successfully"}), 201
 
 @auth_bp.route('/login', methods=['POST'])
+@limiter.limit(LOGIN_LIMIT)
 def login():
     data = request.get_json()
     username = data.get('username')

@@ -101,6 +101,18 @@ docker-compose up -d
 - 使用 `-v ./output:/app/output` 持久化生成的图片
 - 可选：挂载自定义配置文件 `-v ./text_providers.yaml:/app/text_providers.yaml`
 
+**生产环境环境变量（重要，见 `.env.example`）：**
+
+```bash
+# .env（与 docker-compose.yml 同目录，compose 会自动注入）
+JWT_SECRET_KEY=<随机密钥>        # 必设：python3 -c "import secrets; print(secrets.token_hex(32))"
+ADMIN_USERNAME=admin             # 生产必设：启动时自动创建该管理员账号
+ADMIN_PASSWORD=<强密码>          # 未设置时首位注册用户会自动成为管理员（仅限本地开发）
+```
+
+> ⚠️ 面向公网部署时必须设置 `ADMIN_USERNAME/ADMIN_PASSWORD`，否则攻击者可在你之前
+> 抢注首个账号接管管理后台。HTTPS（JWT 走明文 HTTP 会被窃取）与反向代理同理必配。
+
 ---
 
 ### 方式二：本地开发部署

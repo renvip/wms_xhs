@@ -18,15 +18,29 @@ class Config:
     PORT = 12398
     CORS_ORIGINS = ['http://localhost:5173', 'http://localhost:3000', 'http://localhost:8081']
     OUTPUT_DIR = 'output'
-    
+
     # Database & Auth
-    SQLALCHEMY_DATABASE_URI = 'sqlite:///app.db'
+    # SQLite 路径固化为绝对路径（backend/instance/app.db）：
+    # Flask 的 instance 路径会随启动方式漂移（python app.py / -m / 不同 cwd），
+    # 绝对路径保证无论从哪里启动都连同一个库
+    SQLALCHEMY_DATABASE_URI = os.environ.get(
+        'DATABASE_URL',
+        f'sqlite:///{Path(__file__).parent / "instance" / "app.db"}'
+    )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # JWT 密钥：优先读取 .env / 环境变量（JWT_SECRET_KEY），用于固定密钥保证重启后登录态不失效；
     # 都未设置时回退为随机密钥（每次重启后已登录用户需重新登录）
     JWT_SECRET_KEY = os.environ.get('JWT_SECRET_KEY') or secrets.token_hex(32)
     JWT_TOKEN_LOCATION = ['headers']
     JWT_EXPIRATION_DELTA = 3600 * 24 * 7
+
+    # 管理员引导（生产环境必设，消除"首位注册者自动成为管理员"的抢注漏洞）：
+    # 启动时确保该账号存在且为管理员。两者都设置时生效。
+    ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME')
+    ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD')
+
+    # 接口限流存储：默认内存（单进程）；gunicorn 多 worker 部署时建议换 redis://
+    RATELIMIT_STORAGE_URI = os.environ.get('RATELIMIT_STORAGE_URI', 'memory://')
 
     _image_providers_config = None
     _text_providers_config = None

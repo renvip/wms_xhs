@@ -34,7 +34,7 @@
             <div class="user-name">{{ auth.user.username }}</div>
             <div class="user-quota">
               <template v-if="auth.isSubscribed">订阅至 {{ formatDate(auth.user.subscription_end) }}</template>
-              <template v-else>余额 ¥{{ auth.user.balance.toFixed(2) }}</template>
+              <template v-else>余额 ¥{{ (auth.user.balance / 100).toFixed(2) }}</template>
             </div>
           </div>
         </div>

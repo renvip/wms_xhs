@@ -1,11 +1,13 @@
 import logging
 import sys
 from pathlib import Path
-from flask import Flask, send_from_directory
+from flask import Flask, send_from_directory, jsonify
 from flask_cors import CORS
 from backend.config import Config
 from flask_migrate import Migrate
 from flask_jwt_extended import JWTManager
+from werkzeug.exceptions import TooManyRequests
+from backend.extensions import limiter
 from backend.routes import register_routes
 from backend.database import db
 
@@ -59,16 +61,23 @@ def create_app():
 
     app.config.from_object(Config)
 
-    # 初始化扩展（数据库、迁移、JWT 认证）
+    # 初始化扩展（数据库、迁移、JWT 认证、限流）
     db.init_app(app)
     Migrate(app, db)
     JWTManager(app)
+    limiter.init_app(app)
+
+    # 限流触发时返回 JSON（而非默认 HTML），便于前端拦截器统一提示
+    @app.errorhandler(TooManyRequests)
+    def handle_rate_limit(e):
+        return jsonify({"msg": "请求过于频繁，请稍后再试", "error": "rate_limited"}), 429
 
     # 开发环境下自动建表（生产环境请使用 flask migrate）
     with app.app_context():
         import backend.models  # noqa: F401  确保模型已注册
         db.create_all()
         _ensure_sqlite_columns()
+        _migrate_money_to_cents()
         _bootstrap_admin_user()
         _seed_default_plans()
 
@@ -140,10 +149,86 @@ def _ensure_sqlite_columns():
     db.session.commit()
 
 
+def _migrate_money_to_cents():
+    """
+    一次性迁移：历史金额字段从「元（Float）」换算为「分（Integer）」。
+
+    背景：早期余额/价格用 Float 存元，产生 8.7999… 这类浮点误差；
+    现全链路统一整数分。通过 app_meta 表的 money_unit 标记保证只执行一次
+    （SQLite 不改列声明类型，不能靠列类型判断是否已迁移）。
+    """
+    from sqlalchemy import text
+    from backend.database import db
+    from backend.models import AppMeta
+
+    marker = db.session.get(AppMeta, 'money_unit')
+    if marker and marker.value == 'cents':
+        return  # 已迁移
+
+    # 仅当存在旧数据表时才换算（全新库 create_all 后无需处理）
+    tables = [
+        row[0] for row in db.session.execute(
+            text("SELECT name FROM sqlite_master WHERE type='table'")
+        ).fetchall()
+    ]
+    if 'users' in tables:
+        db.session.execute(text(
+            "UPDATE users SET balance = CAST(ROUND(balance * 100) AS INTEGER)"
+        ))
+        logger.info("金额迁移: users.balance 元 → 分")
+    if 'transactions' in tables:
+        db.session.execute(text(
+            "UPDATE transactions SET amount = CAST(ROUND(amount * 100) AS INTEGER)"
+        ))
+        logger.info("金额迁移: transactions.amount 元 → 分")
+    # Plan/GiftCode 的 value 双语义：SUBSCRIPTION 是天数（不动），BALANCE 是元（×100）
+    if 'plans' in tables:
+        db.session.execute(text(
+            "UPDATE plans SET price = CAST(ROUND(price * 100) AS INTEGER), "
+            "value = CASE WHEN type='BALANCE' THEN CAST(ROUND(value * 100) AS INTEGER) ELSE CAST(value AS INTEGER) END"
+        ))
+        logger.info("金额迁移: plans.price / plans.value(BALANCE) 元 → 分")
+    if 'gift_codes' in tables:
+        db.session.execute(text(
+            "UPDATE gift_codes SET "
+            "value = CASE WHEN type='BALANCE' THEN CAST(ROUND(value * 100) AS INTEGER) ELSE CAST(value AS INTEGER) END"
+        ))
+        logger.info("金额迁移: gift_codes.value(BALANCE) 元 → 分")
+
+    db.session.merge(AppMeta(key='money_unit', value='cents'))
+    db.session.commit()
+    logger.info("金额迁移完成，已写入 money_unit=cents 标记")
+
+
 def _bootstrap_admin_user():
-    """保证系统至少有一个管理员：若没有任何管理员，将最早注册的用户提升为管理员"""
+    """
+    管理员引导：
+
+    1) .env 配置了 ADMIN_USERNAME + ADMIN_PASSWORD 时，确保该账号存在且为管理员
+       （生产环境推荐方式，消除"首位注册者抢注管理员"的漏洞）；
+    2) 未配置且系统中没有任何管理员时，将最早注册的用户提升为管理员（本地开发兜底）。
+    """
+    from werkzeug.security import generate_password_hash
     from backend.database import db
     from backend.models import User
+
+    username, password = Config.ADMIN_USERNAME, Config.ADMIN_PASSWORD
+    if username and password:
+        user = User.query.filter_by(username=username).first()
+        if not user:
+            user = User(
+                username=username,
+                password_hash=generate_password_hash(password),
+                is_admin=True,
+            )
+            db.session.add(user)
+            db.session.commit()
+            logger.info(f"已根据环境变量创建管理员账号 [{username}]")
+        elif not user.is_admin:
+            user.is_admin = True
+            db.session.commit()
+            logger.info(f"已将环境变量指定账号 [{username}] 提升为管理员")
+        return
 
     if User.query.filter_by(is_admin=True).first():
         return
@@ -151,11 +236,15 @@ def _bootstrap_admin_user():
     if first_user:
         first_user.is_admin = True
         db.session.commit()
-        logger.info(f"已将用户 [{first_user.username}] 提升为管理员")
+        logger.info(f"已将用户 [{first_user.username}] 提升为管理员"
+                    f"（提示：生产环境请在 .env 配置 ADMIN_USERNAME/ADMIN_PASSWORD）")
 
 
 def _seed_default_plans():
-    """套餐表为空时写入默认套餐（价格可在管理后台随时调整）"""
+    """套餐表为空时写入默认套餐（价格可在管理后台随时调整）
+
+    金额单位：分。SUBSCRIPTION 的 value 为天数，BALANCE 的 value 为到账分。
+    """
     from backend.database import db
     from backend.models import Plan
 
@@ -163,13 +252,13 @@ def _seed_default_plans():
         return
 
     default_plans = [
-        Plan(name='月度订阅', type='SUBSCRIPTION', price=9.9, value=30, sort_order=1),
-        Plan(name='季度订阅', type='SUBSCRIPTION', price=25, value=90, sort_order=2),
-        Plan(name='半年订阅', type='SUBSCRIPTION', price=45, value=180, sort_order=3),
-        Plan(name='年度订阅', type='SUBSCRIPTION', price=88, value=365, sort_order=4),
-        Plan(name='充值 ¥10', type='BALANCE', price=10, value=10, sort_order=5),
-        Plan(name='充值 ¥50', type='BALANCE', price=50, value=50, sort_order=6),
-        Plan(name='充值 ¥100', type='BALANCE', price=100, value=100, sort_order=7),
+        Plan(name='月度订阅', type='SUBSCRIPTION', price=990, value=30, sort_order=1),
+        Plan(name='季度订阅', type='SUBSCRIPTION', price=2500, value=90, sort_order=2),
+        Plan(name='半年订阅', type='SUBSCRIPTION', price=4500, value=180, sort_order=3),
+        Plan(name='年度订阅', type='SUBSCRIPTION', price=8800, value=365, sort_order=4),
+        Plan(name='充值 ¥10', type='BALANCE', price=1000, value=1000, sort_order=5),
+        Plan(name='充值 ¥50', type='BALANCE', price=5000, value=5000, sort_order=6),
+        Plan(name='充值 ¥100', type='BALANCE', price=10000, value=10000, sort_order=7),
     ]
     db.session.add_all(default_plans)
     db.session.commit()
