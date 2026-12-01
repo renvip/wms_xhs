@@ -1,6 +1,5 @@
+# pnpm 11 默认拦截依赖的构建脚本，不放行就报 ERR_PNPM_IGNORED_BUILDS 退出
+# --allow-build 是 pnpm 12.7 才有的选项，11.x 不认，只能用这个文件放行
 allowBuilds:
   esbuild: true
   vue-demi: true
-onlyBuiltDependencies:
-  - esbuild
-  - vue-demi

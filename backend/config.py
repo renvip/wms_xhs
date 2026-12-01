@@ -13,7 +13,8 @@ load_dotenv(Path(__file__).parent.parent / '.env')
 
 
 class Config:
-    DEBUG = True
+    # FLASK_DEBUG 环境变量控制（Dockerfile 设为 False）；之前写死 True 导致生产环境也开着 Werkzeug 调试器
+    DEBUG = os.environ.get('FLASK_DEBUG', 'False').lower() in ('1', 'true', 'yes')
     HOST = '0.0.0.0'
     PORT = 12398
     CORS_ORIGINS = ['http://localhost:5173', 'http://localhost:3000', 'http://localhost:8081']

@@ -8,13 +8,13 @@ FROM node:22-slim AS frontend-builder
 WORKDIR /app/frontend
 
 # pnpm 11 需 libatomic.so.1，node:22-slim 默认没有，构建会报 exit 127
-RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
+RUN sed -i 's/deb.debian.org/mirrors.aliyun.com/g; s/security.debian.org/mirrors.aliyun.com/g' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true; apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
 
 # 安装 pnpm
 RUN npm install -g pnpm
 
 # 复制前端依赖文件
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 
 # 安装依赖
 RUN pnpm install --frozen-lockfile
@@ -32,17 +32,17 @@ FROM python:3.11-slim
 WORKDIR /app
 
 # 安装系统依赖
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN sed -i 's/deb.debian.org/mirrors.aliyun.com/g; s/security.debian.org/mirrors.aliyun.com/g' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true; apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # 安装 uv
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir uv -i https://mirrors.cloud.tencent.com/pypi/simple
 
 # 复制 Python 项目配置
 COPY pyproject.toml uv.lock* ./
 
 # 安装 Python 依赖
-RUN uv sync --no-dev
+RUN uv sync --no-dev --index-url https://mirrors.cloud.tencent.com/pypi/simple
 
 # 复制后端代码
 COPY backend/ ./backend/
@@ -55,7 +55,7 @@ COPY docker/image_providers.yaml ./
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
 # 创建数据目录
-RUN mkdir -p output history
+RUN mkdir -p output history backend/instance
 
 # 设置环境变量
 ENV FLASK_DEBUG=False
