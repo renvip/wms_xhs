@@ -47,6 +47,25 @@ axios.interceptors.response.use(
   }
 )
 
+/** 用户级自定义模型服务商配置（脱敏返回形状：api_key 不回传） */
+export interface UserProviderConfig {
+  type: string
+  base_url: string
+  model: string
+  endpoint_type?: string
+  high_concurrency?: boolean
+  short_prompt?: boolean
+  async_poll?: boolean
+  poll_timeout?: number
+  image_size?: string
+  size?: string
+  quality?: string
+  response_format?: string
+  /** api_key 不回传，用这两个字段表示已配置状态 */
+  has_api_key?: boolean
+  api_key_masked?: string
+}
+
 export interface AuthUser {
   id: number
   username: string
@@ -58,6 +77,9 @@ export interface AuthUser {
   daily_quota?: { used: number; limit: number }
   custom_api_key_text: string | null
   custom_api_key_image: string | null
+  /** 用户级自定义模型服务商（模型工厂，脱敏） */
+  custom_text_provider?: UserProviderConfig | null
+  custom_image_provider?: UserProviderConfig | null
 }
 
 export async function authLogin(
@@ -80,8 +102,29 @@ export async function authMe(): Promise<AuthUser> {
 export async function authUpdateMe(data: {
   custom_api_key_text?: string
   custom_api_key_image?: string
+  /** 用户级自定义模型服务商：完整配置（含明文 api_key）或 null 清除；api_key 留空 = 保留原值 */
+  custom_text_provider?: Record<string, unknown> | null
+  custom_image_provider?: Record<string, unknown> | null
 }): Promise<void> {
   await axios.put(`${API_BASE_URL}/auth/me`, data)
+}
+
+// 测试用户级自定义服务商连接（api_key 缺省时服务端从已存配置补全）
+export async function testUserProvider(config: {
+  purpose: 'text' | 'image'
+  type?: string
+  api_key?: string
+  base_url?: string
+  model?: string
+  endpoint_type?: string
+  async_poll?: boolean
+}): Promise<{
+  success: boolean
+  message?: string
+  error?: string
+}> {
+  const response = await axios.post(`${API_BASE_URL}/user/providers/test`, config)
+  return response.data
 }
 
 export async function redeemGiftCode(code: string): Promise<{

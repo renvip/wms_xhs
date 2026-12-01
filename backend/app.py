@@ -132,6 +132,9 @@ def _ensure_sqlite_columns():
             ("is_admin", "ALTER TABLE users ADD COLUMN is_admin BOOLEAN DEFAULT 0"),
             ("daily_images_used", "ALTER TABLE users ADD COLUMN daily_images_used INTEGER DEFAULT 0"),
             ("daily_usage_date", "ALTER TABLE users ADD COLUMN daily_usage_date VARCHAR(10)"),
+            # 用户级自定义模型服务商配置（模型工厂），JSON 序列化为 TEXT
+            ("custom_text_provider", "ALTER TABLE users ADD COLUMN custom_text_provider TEXT"),
+            ("custom_image_provider", "ALTER TABLE users ADD COLUMN custom_image_provider TEXT"),
         ],
         'gift_codes': [
             ("batch_no", "ALTER TABLE gift_codes ADD COLUMN batch_no VARCHAR(32)"),

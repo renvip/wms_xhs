@@ -11,10 +11,15 @@ logger = logging.getLogger(__name__)
 
 
 class OutlineService:
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: str = None, config_override: dict = None):
+        """
+        Args:
+            api_key: 仅覆盖 Key 的旧方式（其余字段沿用全局激活服务商）
+            config_override: 用户级完整服务商配置覆盖（模型工厂），优先级最高
+        """
         logger.debug("初始化 OutlineService...")
         self.text_config = self._load_text_config()
-        self.client = self._get_client(api_key)
+        self.client = self._get_client(api_key, config_override)
         self.prompt_template = self._load_prompt_template()
         logger.info(f"OutlineService 初始化完成，使用服务商: {self.text_config.get('active_provider')}")
 
@@ -51,8 +56,12 @@ class OutlineService:
             }
         }
 
-    def _get_client(self, api_key_override: str = None):
-        """根据配置获取客户端"""
+    def _get_client(self, api_key_override: str = None, config_override: dict = None):
+        """根据配置获取客户端（config_override 优先：用户级自定义服务商）"""
+        if config_override and config_override.get('api_key'):
+            logger.info(f"Using custom text provider override: model={config_override.get('model')}")
+            return get_text_chat_client(config_override)
+
         active_provider = self.text_config.get('active_provider', 'google_gemini')
         providers = self.text_config.get('providers', {})
 

@@ -20,30 +20,41 @@ class ImageService:
     MAX_CONCURRENT = 15  # 最大并发数
     AUTO_RETRY_COUNT = 3  # 自动重试次数
 
-    def __init__(self, provider_name: str = None, api_key: str = None):
+    def __init__(self, provider_name: str = None, api_key: str = None,
+                 config_override: Dict[str, Any] = None):
         """
         初始化图片生成服务
 
         Args:
             provider_name: 服务商名称，如果为None则使用配置文件中的激活服务商
             api_key: Optional API Key override
+            config_override: 完整服务商配置覆盖（用户级自定义模型服务商），
+                提供时跳过全局配置读取，直接按该配置构造生成器
         """
         logger.debug("初始化 ImageService...")
 
-        # 获取服务商配置
-        if provider_name is None:
-            provider_name = Config.get_active_image_provider()
+        # 用户级完整配置覆盖：不走全局激活服务商
+        if config_override:
+            logger.info(f"使用自定义模型服务商: type={config_override.get('type')}, model={config_override.get('model')}")
+            provider_type = config_override.get('type', 'image_api')
+            provider_config = config_override
+            provider_name = 'custom'
+        else:
+            # 获取服务商配置
+            if provider_name is None:
+                provider_name = Config.get_active_image_provider()
 
-        logger.info(f"使用图片服务商: {provider_name}")
-        provider_config = Config.get_image_provider_config(provider_name)
+            logger.info(f"使用图片服务商: {provider_name}")
+            provider_config = Config.get_image_provider_config(provider_name)
 
-        # Override API Key if provided
-        if api_key:
-            logger.info("Using custom API Key override")
-            provider_config['api_key'] = api_key
+            # Override API Key if provided
+            if api_key:
+                logger.info("Using custom API Key override")
+                provider_config['api_key'] = api_key
 
-        # 创建生成器实例
-        provider_type = provider_config.get('type', provider_name)
+            # 创建生成器实例
+            provider_type = provider_config.get('type', provider_name)
+
         logger.debug(f"创建生成器: type={provider_type}")
         self.generator = ImageGeneratorFactory.create(provider_type, provider_config)
 

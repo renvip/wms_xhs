@@ -60,6 +60,16 @@ export const useAuthStore = defineStore('auth', {
       await this.fetchProfile()
     },
 
+    // 保存用户级自定义模型服务商（模型工厂）：完整配置；null = 清除恢复平台服务
+    async saveUserProvider(purpose: 'text' | 'image', config: Record<string, unknown> | null) {
+      await authUpdateMe(
+        purpose === 'text'
+          ? { custom_text_provider: config }
+          : { custom_image_provider: config }
+      )
+      await this.fetchProfile()
+    },
+
     // 兑换礼品卡（充值余额或延长订阅）
     async redeem(code: string) {
       const result = await redeemGiftCode(code)

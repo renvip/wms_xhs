@@ -51,9 +51,10 @@ def create_outline_blueprint():
             # 调用大纲生成服务
             logger.info(f"🔄 开始生成大纲，主题: {topic[:50]}...")
             
-            api_key_override = user.custom_api_key_text
-            if api_key_override:
-                outline_service = OutlineService(api_key=api_key_override)
+            # 用户级自定义文本服务商（模型工厂）：完整配置覆盖，否则用平台配置
+            custom_text_provider = user.custom_text_provider
+            if isinstance(custom_text_provider, dict) and custom_text_provider.get('api_key'):
+                outline_service = OutlineService(config_override=custom_text_provider)
             else:
                 outline_service = get_outline_service()
             

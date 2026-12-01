@@ -34,9 +34,14 @@ class User(db.Model):
     daily_images_used = db.Column(db.Integer, default=0)
     daily_usage_date = db.Column(db.String(10), nullable=True)  # 'YYYY-MM-DD'（北京时间）
 
-    # Custom API Keys
+    # Custom API Keys（旧字段，仅保留列兼容；已由下方完整服务商配置取代）
     custom_api_key_text = db.Column(db.String(256), nullable=True)
     custom_api_key_image = db.Column(db.String(256), nullable=True)
+
+    # 用户级自定义模型服务商（模型工厂）：完整配置 dict，结构与管理端 yaml provider 一致
+    # （type/api_key/base_url/model/endpoint_type/async_poll/...），非空即绕开平台计费
+    custom_text_provider = db.Column(db.JSON, nullable=True)
+    custom_image_provider = db.Column(db.JSON, nullable=True)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 

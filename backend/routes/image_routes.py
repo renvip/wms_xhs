@@ -23,6 +23,22 @@ from backend.models import User
 logger = logging.getLogger(__name__)
 
 
+def _get_custom_image_provider(user) -> dict | None:
+    """用户级自定义图片服务商配置（模型工厂）：非空且含 api_key 才生效"""
+    cfg = user.custom_image_provider
+    if isinstance(cfg, dict) and cfg.get('api_key'):
+        return cfg
+    return None
+
+
+def _pick_image_service(user):
+    """按用户配置选择图片服务：有自定义模型服务商则按其完整配置构造（免费），否则用平台单例"""
+    custom = _get_custom_image_provider(user)
+    if custom:
+        return ImageService(config_override=custom)
+    return get_image_service()
+
+
 def create_image_blueprint():
     """创建图片路由蓝图（工厂函数，支持多次调用）"""
     image_bp = Blueprint('image', __name__)
@@ -53,15 +69,14 @@ def create_image_blueprint():
             if not pages:
                 return jsonify({"success": False, "error": "Pages required"}), 400
 
-            # 计费/额度：自定义 Key 免费；订阅免费但有每日限额；平台 Key 按量预扣，未完成退款
+            # 计费/额度：自定义模型服务商免费；订阅免费但有每日限额；平台 Key 按量预扣，未完成退款
             image_count = len(pages)
-            api_key_override = None
+            custom_provider = _get_custom_image_provider(user)
             charge_needed = False
             subscribed_consumed = False
 
-            if user.custom_api_key_image:
-                logger.info(f"User {user.username} using Custom Image API Key")
-                api_key_override = user.custom_api_key_image
+            if custom_provider:
+                logger.info(f"User {user.username} using custom image provider: model={custom_provider.get('model')}")
             elif billing.is_subscribed(user):
                 ok, err = billing.check_subscription_daily_quota(user, image_count)
                 if not ok:
@@ -84,8 +99,8 @@ def create_image_blueprint():
 
             logger.info(f"🖼️  开始图片生成任务: {task_id}, 共 {len(pages)} 页")
 
-            if api_key_override:
-                image_service = ImageService(api_key=api_key_override)
+            if custom_provider:
+                image_service = ImageService(config_override=custom_provider)
             else:
                 image_service = get_image_service()
 
@@ -242,9 +257,10 @@ def create_image_blueprint():
                     "error": "参数错误：task_id 和 page 不能为空。\n请提供任务ID和页面信息。"
                 }), 400
 
-            # 计费/额度：自定义 Key 免费；订阅免费但有每日限额；平台 Key 按量扣费，失败退款
+            # 计费/额度：自定义模型服务商免费；订阅免费但有每日限额；平台 Key 按量扣费，失败退款
             charge_needed = False
-            if user.custom_api_key_image:
+            custom_provider = _get_custom_image_provider(user)
+            if custom_provider:
                 pass
             elif billing.is_subscribed(user):
                 ok, err = billing.check_subscription_daily_quota(user, 1)
@@ -260,7 +276,7 @@ def create_image_blueprint():
                     return jsonify({"success": False, "error": err}), 402
 
             logger.info(f"🔄 重试生成图片: task={task_id}, page={page.get('index')}")
-            image_service = get_image_service()
+            image_service = _pick_image_service(user)
             result = image_service.retry_single_image(task_id, page, use_reference)
 
             if result["success"]:
@@ -318,10 +334,10 @@ def create_image_blueprint():
                     "error": "参数错误：task_id 和 pages 不能为空。\n请提供任务ID和要重试的页面列表。"
                 }), 400
 
-            # 计费/额度：自定义 Key 免费；订阅免费但有每日限额；平台 Key 按量预扣，未完成退款
+            # 计费/额度：自定义模型服务商免费；订阅免费但有每日限额；平台 Key 按量预扣，未完成退款
             charge_needed = False
             subscribed_consumed = False
-            if user.custom_api_key_image:
+            if _get_custom_image_provider(user):
                 pass
             elif billing.is_subscribed(user):
                 ok, err = billing.check_subscription_daily_quota(user, len(pages))
@@ -339,7 +355,7 @@ def create_image_blueprint():
 
             charged_count = len(pages)
             logger.info(f"🔄 批量重试失败图片: task={task_id}, 共 {charged_count} 页")
-            image_service = get_image_service()
+            image_service = _pick_image_service(user)
 
             def generate():
                 """SSE 事件生成器（流结束后按未完成张数退款，含中断未尝试的页）"""
@@ -430,9 +446,9 @@ def create_image_blueprint():
                     "error": "参数错误：task_id 和 page 不能为空。\n请提供任务ID和页面信息。"
                 }), 400
 
-            # 计费/额度：自定义 Key 免费；订阅免费但有每日限额；平台 Key 按量扣费，失败退款
+            # 计费/额度：自定义模型服务商免费；订阅免费但有每日限额；平台 Key 按量扣费，失败退款
             charge_needed = False
-            if user.custom_api_key_image:
+            if _get_custom_image_provider(user):
                 pass
             elif billing.is_subscribed(user):
                 ok, err = billing.check_subscription_daily_quota(user, 1)
@@ -448,7 +464,7 @@ def create_image_blueprint():
                     return jsonify({"success": False, "error": err}), 402
 
             logger.info(f"🔄 重新生成图片: task={task_id}, page={page.get('index')}")
-            image_service = get_image_service()
+            image_service = _pick_image_service(user)
             result = image_service.regenerate_image(
                 task_id, page, use_reference,
                 full_outline=full_outline,

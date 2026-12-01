@@ -72,7 +72,7 @@
           <!-- 计费说明 -->
           <p class="billing-tip">
             使用平台服务按量计费：每生成一张图片扣除 ¥{{ (IMAGE_UNIT_PRICE / 100).toFixed(2) }}。
-            填写自己的 API Key 后将使用你自己的额度，不再扣费。
+            配置自己的模型服务后将使用你自己的额度，不再扣费。
           </p>
 
           <!-- 礼品卡兑换 -->
@@ -91,40 +91,74 @@
           <div v-if="redeemMsg" class="success-msg">{{ redeemMsg }}</div>
           <div v-if="redeemError" class="error-msg">{{ redeemError }}</div>
 
-          <!-- 自定义 API Key -->
+          <!-- 我的模型服务（模型工厂） -->
           <div class="keys-section">
-            <h3 class="keys-title">自定义 API Key（可选）</h3>
-            <div class="key-field">
-              <label class="key-label">文本生成（大纲）</label>
-              <input
-                v-model="keyText"
-                class="input"
-                :type="showKeys ? 'text' : 'password'"
-                placeholder="留空则使用平台服务（计费）"
-                autocomplete="off"
-              />
+            <h3 class="keys-title">我的模型服务（可选）</h3>
+            <p class="factory-desc">
+              配置自己的模型服务商（Base URL / API Key / 模型），大纲与配图将调用你自己的服务，完全免费。
+              未配置的用途使用平台服务。
+            </p>
+
+            <div class="provider-row">
+              <div class="provider-info">
+                <span class="provider-purpose">文本生成（大纲）</span>
+                <span class="provider-detail" v-if="userTextConfigured">
+                  {{ auth.user!.custom_text_provider!.model }} · {{ auth.user!.custom_text_provider!.base_url }}
+                  <em v-if="auth.user!.custom_text_provider!.api_key_masked" class="provider-key">
+                    {{ auth.user!.custom_text_provider!.api_key_masked }}
+                  </em>
+                </span>
+                <span class="provider-detail platform" v-else>使用平台服务（免费）</span>
+              </div>
+              <div class="provider-actions">
+                <button class="btn btn-small" @click="openUserTextModal">
+                  {{ userTextConfigured ? '编辑' : '配置' }}
+                </button>
+                <button v-if="userTextConfigured" class="btn btn-small" @click="testSavedUserProvider('text')">
+                  测试
+                </button>
+                <button
+                  v-if="userTextConfigured"
+                  class="btn btn-small provider-clear-btn"
+                  :disabled="userSaving"
+                  @click="handleClearProvider('text')"
+                >
+                  恢复平台
+                </button>
+              </div>
             </div>
-            <div class="key-field">
-              <label class="key-label">图片生成</label>
-              <input
-                v-model="keyImage"
-                class="input"
-                :type="showKeys ? 'text' : 'password'"
-                placeholder="留空则使用平台服务（计费）"
-                autocomplete="off"
-              />
+
+            <div class="provider-row">
+              <div class="provider-info">
+                <span class="provider-purpose">图片生成</span>
+                <span class="provider-detail" v-if="userImageConfigured">
+                  {{ auth.user!.custom_image_provider!.model }} · {{ auth.user!.custom_image_provider!.base_url }}
+                  <em v-if="auth.user!.custom_image_provider!.api_key_masked" class="provider-key">
+                    {{ auth.user!.custom_image_provider!.api_key_masked }}
+                  </em>
+                </span>
+                <span class="provider-detail platform" v-else>使用平台服务（按量计费 / 订阅额度）</span>
+              </div>
+              <div class="provider-actions">
+                <button class="btn btn-small" @click="openUserImageModal">
+                  {{ userImageConfigured ? '编辑' : '配置' }}
+                </button>
+                <button v-if="userImageConfigured" class="btn btn-small" @click="testSavedUserProvider('image')">
+                  测试
+                </button>
+                <button
+                  v-if="userImageConfigured"
+                  class="btn btn-small provider-clear-btn"
+                  :disabled="userSaving"
+                  @click="handleClearProvider('image')"
+                >
+                  恢复平台
+                </button>
+              </div>
             </div>
-            <div class="keys-actions">
-              <label class="show-keys-toggle">
-                <input v-model="showKeys" type="checkbox" />
-                显示明文
-              </label>
-              <button class="btn btn-primary" :disabled="savingKeys" @click="handleSaveKeys">
-                {{ savingKeys ? '保存中...' : '保存 Key' }}
-              </button>
-            </div>
-            <div v-if="keysMsg" class="success-msg">{{ keysMsg }}</div>
-            <div v-if="keysError" class="error-msg">{{ keysError }}</div>
+
+            <div v-if="userMsg" class="success-msg">{{ userMsg }}</div>
+            <div v-if="userError" class="error-msg">{{ userError }}</div>
           </div>
         </div>
       </div>
@@ -210,15 +244,43 @@
       @test="testImageConnection"
       @update:formData="updateImageForm"
     />
+
+    <!-- 用户级文本服务商弹窗（我的模型服务） -->
+    <ProviderModal
+      :visible="userShowTextModal"
+      :isEditing="true"
+      :formData="userTextForm"
+      :testing="userTestingText"
+      :typeOptions="textTypeOptions"
+      providerCategory="text"
+      @close="userShowTextModal = false"
+      @save="handleSaveUserText"
+      @test="testUserTextConnection"
+      @update:formData="userTextForm = $event"
+    />
+
+    <!-- 用户级图片服务商弹窗（我的模型服务） -->
+    <ImageProviderModal
+      :visible="userShowImageModal"
+      :isEditing="true"
+      :formData="userImageForm"
+      :testing="userTestingImage"
+      :typeOptions="imageTypeOptions"
+      @close="userShowImageModal = false"
+      @save="handleSaveUserImage"
+      @test="testUserImageConnection"
+      @update:formData="userImageForm = $event"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import ProviderTable from '../components/settings/ProviderTable.vue'
 import ProviderModal from '../components/settings/ProviderModal.vue'
 import ImageProviderModal from '../components/settings/ImageProviderModal.vue'
 import { useProviderForm, textTypeOptions, imageTypeOptions } from '../composables/useProviderForm'
+import { useUserProviderForm } from '../composables/useUserProviderForm'
 import { useAuthStore } from '../stores/auth'
 import { getPlans, type Plan } from '../api'
 
@@ -226,12 +288,11 @@ import { getPlans, type Plan } from '../api'
  * 系统设置页面
  *
  * 功能：
- * - 账户管理：余额 / 订阅状态 / 礼品卡兑换 / 自定义 API Key
- * - 平台服务商配置：管理文本与图片生成服务商
+ * - 账户管理：余额 / 订阅状态 / 礼品卡兑换 / 我的模型服务（用户级自定义服务商）
+ * - 平台服务商配置（管理员）：管理文本与图片生成服务商
  * - 测试 API 连接
  */
 
-// 平台按量计费单价（与后端 image_routes.py 保持一致）
 // 平台按量计费单价（分/张，即 ¥0.40），需与 backend/services/billing.py 保持一致
 const IMAGE_UNIT_PRICE = 40
 
@@ -243,13 +304,6 @@ const redeemCode = ref('')
 const redeeming = ref(false)
 const redeemMsg = ref('')
 const redeemError = ref('')
-
-const keyText = ref('')
-const keyImage = ref('')
-const showKeys = ref(false)
-const savingKeys = ref(false)
-const keysMsg = ref('')
-const keysError = ref('')
 
 function formatDate(dateStr: string | null): string {
   if (!dateStr) return ''
@@ -273,17 +327,68 @@ async function handleRedeem() {
   }
 }
 
-async function handleSaveKeys() {
-  savingKeys.value = true
-  keysMsg.value = ''
-  keysError.value = ''
+// ==================== 我的模型服务（用户级自定义服务商） ====================
+
+const {
+  saving: userSaving,
+  testingText: userTestingText,
+  testingImage: userTestingImage,
+  showTextModal: userShowTextModal,
+  showImageModal: userShowImageModal,
+  textForm: userTextForm,
+  imageForm: userImageForm,
+  loadFromProfile,
+  openTextModal: openUserTextModal,
+  openImageModal: openUserImageModal,
+  saveTextProvider: userSaveTextProvider,
+  saveImageProvider: userSaveImageProvider,
+  clearProvider,
+  testTextConnection: testUserTextConnection,
+  testImageConnection: testUserImageConnection,
+  testSavedProvider: testSavedUserProvider
+} = useUserProviderForm()
+
+const userMsg = ref('')
+const userError = ref('')
+
+const userTextConfigured = computed(() => !!auth.user?.custom_text_provider)
+const userImageConfigured = computed(() => !!auth.user?.custom_image_provider)
+
+function showUserMsg(msg: string) {
+  userMsg.value = msg
+  userError.value = ''
+  setTimeout(() => { userMsg.value = '' }, 3000)
+}
+
+function showUserError(msg: string) {
+  userError.value = msg
+  userMsg.value = ''
+}
+
+async function handleSaveUserText() {
   try {
-    await auth.updateKeys(keyText.value.trim() || '', keyImage.value.trim() || '')
-    keysMsg.value = 'API Key 已保存'
+    const ok = await userSaveTextProvider()
+    if (ok) showUserMsg('文本模型服务已保存，生成大纲将使用你自己的服务')
   } catch (e: any) {
-    keysError.value = e.response?.data?.msg || e.message || '保存失败'
-  } finally {
-    savingKeys.value = false
+    showUserError(e.response?.data?.msg || e.message || '保存失败')
+  }
+}
+
+async function handleSaveUserImage() {
+  try {
+    const ok = await userSaveImageProvider()
+    if (ok) showUserMsg('图片模型服务已保存，生成配图将使用你自己的服务（不再扣费）')
+  } catch (e: any) {
+    showUserError(e.response?.data?.msg || e.message || '保存失败')
+  }
+}
+
+async function handleClearProvider(purpose: 'text' | 'image') {
+  try {
+    await clearProvider(purpose)
+    showUserMsg('已恢复使用平台服务')
+  } catch (e: any) {
+    showUserError(e.response?.data?.msg || e.message || '操作失败')
   }
 }
 
@@ -355,11 +460,9 @@ onMounted(() => {
     loading.value = false
   }
   loadPlans()
+  // 用户资料（含我的模型服务脱敏配置）加载后回填表单
   auth.fetchProfile().then(() => {
-    if (auth.user) {
-      keyText.value = auth.user.custom_api_key_text || ''
-      keyImage.value = auth.user.custom_api_key_image || ''
-    }
+    loadFromProfile()
   })
 })
 </script>
@@ -491,6 +594,63 @@ onMounted(() => {
   font-weight: 600;
   color: var(--text-main);
   margin: 0 0 12px;
+}
+
+.factory-desc {
+  font-size: 13px;
+  color: var(--text-sub);
+  margin: 0 0 14px;
+}
+
+.provider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  margin-bottom: 10px;
+}
+
+.provider-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.provider-purpose {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-main);
+}
+
+.provider-detail {
+  font-size: 12px;
+  color: var(--text-sub);
+  word-break: break-all;
+}
+
+.provider-detail.platform {
+  color: #999;
+}
+
+.provider-key {
+  font-style: normal;
+  font-family: monospace;
+  color: #8a6d3b;
+  margin-left: 6px;
+}
+
+.provider-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.provider-clear-btn {
+  color: #c53030;
 }
 
 .key-field {

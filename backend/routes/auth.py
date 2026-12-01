@@ -5,6 +5,7 @@ from backend.database import db
 from backend.extensions import limiter
 from backend.models import User
 from backend.services import billing
+from backend.routes.utils import mask_api_key
 from datetime import timedelta
 
 auth_bp = Blueprint('auth', __name__)
@@ -12,6 +13,61 @@ auth_bp = Blueprint('auth', __name__)
 # 按客户端 IP 限流，防止注册滥发与密码暴力破解
 REGISTER_LIMIT = "5 per minute"
 LOGIN_LIMIT = "8 per minute"
+
+# 用户级自定义服务商配置允许的字段白名单（结构与管理端 yaml provider 一致）
+_PROVIDER_ALLOWED_FIELDS = (
+    'type', 'api_key', 'base_url', 'model', 'endpoint_type',
+    'high_concurrency', 'short_prompt', 'async_poll',
+    'poll_timeout', 'image_size', 'size', 'quality', 'response_format',
+)
+_PROVIDER_TYPES = ('google_genai', 'google_gemini', 'openai_compatible', 'image_api')
+
+
+def _sanitize_user_provider(data) -> dict | None | str:
+    """
+    校验并清洗用户提交的自定义服务商配置。
+
+    返回值：
+    - dict：合法配置（仅白名单字段）
+    - None：显式清除（值为 null）
+    - str：错误消息（校验失败）
+    """
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        return "服务商配置必须是对象"
+
+    ptype = (data.get('type') or '').strip()
+    if ptype not in _PROVIDER_TYPES:
+        return f"不支持的服务商类型: {ptype or '(空)'}"
+
+    # api_key 编辑时允许留空（= 保留原值，由路由层处理）；base_url/model 必填
+    for field in ('base_url', 'model'):
+        value = data.get(field)
+        if not (isinstance(value, str) and value.strip()):
+            return f"缺少必填字段: {field}"
+
+    cleaned = {}
+    for field in _PROVIDER_ALLOWED_FIELDS:
+        if field not in data:
+            continue
+        value = data[field]
+        if isinstance(value, str):
+            value = value.strip()
+        cleaned[field] = value
+    return cleaned
+
+
+def _provider_for_response(config) -> dict | None:
+    """用户级服务商配置脱敏：api_key 不回传，给 api_key_masked 与 has_api_key"""
+    if not config:
+        return None
+    out = {k: v for k, v in config.items() if k != 'api_key'}
+    key = config.get('api_key') or ''
+    out['has_api_key'] = bool(key)
+    if key:
+        out['api_key_masked'] = mask_api_key(key)
+    return out
 
 @auth_bp.route('/register', methods=['POST'])
 @limiter.limit(REGISTER_LIMIT)
@@ -73,11 +129,26 @@ def me():
 
     if request.method == 'PUT':
         data = request.get_json()
+
+        # 用户级自定义模型服务商（模型工厂）：完整配置保存/清除
+        for field in ('custom_text_provider', 'custom_image_provider'):
+            if field in data:
+                cleaned = _sanitize_user_provider(data[field])
+                if isinstance(cleaned, str):
+                    return jsonify({"msg": cleaned}), 400
+                # 编辑时 api_key 留空 = 保留已存值
+                if isinstance(cleaned, dict) and not cleaned.get('api_key'):
+                    existing = getattr(user, field) or {}
+                    cleaned['api_key'] = existing.get('api_key') or ''
+                    if not cleaned['api_key']:
+                        return jsonify({"msg": "缺少必填字段: api_key"}), 400
+                setattr(user, field, cleaned)
+
         if 'custom_api_key_text' in data:
             user.custom_api_key_text = data['custom_api_key_text']
         if 'custom_api_key_image' in data:
             user.custom_api_key_image = data['custom_api_key_image']
-        
+
         db.session.commit()
         return jsonify({"msg": "Profile updated"}), 200
 
@@ -95,6 +166,7 @@ def me():
             "used": daily_used,
             "limit": billing.SUBSCRIPTION_DAILY_LIMIT,
         },
-        "custom_api_key_text": user.custom_api_key_text,
-        "custom_api_key_image": user.custom_api_key_image
+        # 自定义模型服务商（脱敏：api_key 不回传）
+        "custom_text_provider": _provider_for_response(user.custom_text_provider),
+        "custom_image_provider": _provider_for_response(user.custom_image_provider),
     }), 200
