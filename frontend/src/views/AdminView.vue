@@ -212,6 +212,57 @@
           <button class="btn btn-small" :disabled="usersPage >= userTotalPages" @click="loadUsers(usersPage + 1)">下一页</button>
         </div>
       </div>
+
+      <!-- ==================== 模型服务商（平台共享配置） ==================== -->
+      <div v-if="activeTab === 'providers'" class="card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">文本生成配置</h2>
+            <p class="section-desc">用于生成小红书图文大纲（平台共享配置，未配置自定义服务商的用户按量计费）</p>
+          </div>
+          <button class="btn btn-small" @click="openAddTextModal">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            添加
+          </button>
+        </div>
+
+        <ProviderTable
+          :providers="textConfig.providers"
+          :activeProvider="textConfig.active_provider"
+          @activate="activateTextProvider"
+          @edit="openEditTextModal"
+          @delete="deleteTextProvider"
+          @test="testTextProviderInList"
+        />
+      </div>
+
+      <div v-if="activeTab === 'providers'" class="card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">图片生成配置</h2>
+            <p class="section-desc">用于生成小红书配图（平台共享配置，按 0.4 元/张计费）</p>
+          </div>
+          <button class="btn btn-small" @click="openAddImageModal">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            添加
+          </button>
+        </div>
+
+        <ProviderTable
+          :providers="imageConfig.providers"
+          :activeProvider="imageConfig.active_provider"
+          @activate="activateImageProvider"
+          @edit="openEditImageModal"
+          @delete="deleteImageProvider"
+          @test="testImageProviderInList"
+        />
+      </div>
     </div>
 
     <!-- 套餐编辑弹窗 -->
@@ -250,6 +301,33 @@
         </div>
       </div>
     </div>
+
+    <!-- 文本服务商弹窗（模型服务商 tab） -->
+    <ProviderModal
+      :visible="showTextModal"
+      :isEditing="!!editingTextProvider"
+      :formData="textForm"
+      :testing="testingText"
+      :typeOptions="textTypeOptions"
+      providerCategory="text"
+      @close="closeTextModal"
+      @save="saveTextProvider"
+      @test="testTextConnection"
+      @update:formData="updateTextForm"
+    />
+
+    <!-- 图片服务商弹窗（模型服务商 tab） -->
+    <ImageProviderModal
+      :visible="showImageModal"
+      :isEditing="!!editingImageProvider"
+      :formData="imageForm"
+      :testing="testingImage"
+      :typeOptions="imageTypeOptions"
+      @close="closeImageModal"
+      @save="saveImageProvider"
+      @test="testImageConnection"
+      @update:formData="updateImageForm"
+    />
   </div>
 </template>
 
@@ -270,6 +348,10 @@ import {
   type AdminUser,
   type CardGenerateResult
 } from '../api'
+import ProviderTable from '../components/settings/ProviderTable.vue'
+import ProviderModal from '../components/settings/ProviderModal.vue'
+import ImageProviderModal from '../components/settings/ImageProviderModal.vue'
+import { useProviderForm, textTypeOptions, imageTypeOptions } from '../composables/useProviderForm'
 
 /**
  * 管理后台：套餐管理 / 批量发卡（对接发卡平台）/ 礼品卡列表 / 用户列表
@@ -288,10 +370,11 @@ const tabs = [
   { key: 'plans', label: '套餐管理' },
   { key: 'generate', label: '批量发卡' },
   { key: 'cards', label: '礼品卡' },
-  { key: 'users', label: '用户' }
+  { key: 'users', label: '用户' },
+  { key: 'providers', label: '模型服务商' }
 ] as const
 
-const activeTab = ref<'plans' | 'generate' | 'cards' | 'users'>('plans')
+const activeTab = ref<'plans' | 'generate' | 'cards' | 'users' | 'providers'>('plans')
 
 // ==================== 套餐 ====================
 const plans = ref<Plan[]>([])
@@ -463,6 +546,55 @@ onMounted(() => {
   loadCards()
   loadUsers()
 })
+
+// ==================== 模型服务商（平台共享配置） ====================
+// 使用 composable 管理表单状态和逻辑（配置读写接口后端均已限管理员）
+
+const {
+  // 状态
+  loading,
+  testingText,
+  testingImage,
+
+  // 配置数据
+  textConfig,
+  imageConfig,
+
+  // 文本服务商弹窗
+  showTextModal,
+  editingTextProvider,
+  textForm,
+
+  // 图片服务商弹窗
+  showImageModal,
+  editingImageProvider,
+  imageForm,
+
+  // 方法
+  loadConfig,
+
+  // 文本服务商方法
+  activateTextProvider,
+  openAddTextModal,
+  openEditTextModal,
+  closeTextModal,
+  saveTextProvider,
+  deleteTextProvider,
+  testTextConnection,
+  testTextProviderInList,
+  updateTextForm,
+
+  // 图片服务商方法
+  activateImageProvider,
+  openAddImageModal,
+  openEditImageModal,
+  closeImageModal,
+  saveImageProvider,
+  deleteImageProvider,
+  testImageConnection,
+  testImageProviderInList,
+  updateImageForm
+} = useProviderForm()
 </script>
 
 <style scoped>

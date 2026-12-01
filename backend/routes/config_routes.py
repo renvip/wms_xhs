@@ -29,10 +29,10 @@ def create_config_blueprint():
     # ==================== 配置读写 ====================
 
     @config_bp.route('/config', methods=['GET'])
-    @jwt_required()
+    @admin_required
     def get_config():
         """
-        获取当前配置
+        获取当前配置（平台服务商信息仅管理员可见）
 
         返回：
         - success: 是否成功

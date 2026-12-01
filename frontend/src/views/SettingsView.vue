@@ -162,88 +162,7 @@
           </div>
         </div>
       </div>
-
-      <!-- 文本生成配置（平台级，仅管理员） -->
-      <div v-if="auth.isAdmin" class="card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">文本生成配置</h2>
-            <p class="section-desc">用于生成小红书图文大纲（平台共享配置）</p>
-          </div>
-          <button class="btn btn-small" @click="openAddTextModal">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-            添加
-          </button>
-        </div>
-
-        <!-- 服务商列表表格 -->
-        <ProviderTable
-          :providers="textConfig.providers"
-          :activeProvider="textConfig.active_provider"
-          @activate="activateTextProvider"
-          @edit="openEditTextModal"
-          @delete="deleteTextProvider"
-          @test="testTextProviderInList"
-        />
-      </div>
-
-      <!-- 图片生成配置（平台级，仅管理员） -->
-      <div v-if="auth.isAdmin" class="card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">图片生成配置</h2>
-            <p class="section-desc">用于生成小红书配图（平台共享配置）</p>
-          </div>
-          <button class="btn btn-small" @click="openAddImageModal">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-            添加
-          </button>
-        </div>
-
-        <!-- 服务商列表表格 -->
-        <ProviderTable
-          :providers="imageConfig.providers"
-          :activeProvider="imageConfig.active_provider"
-          @activate="activateImageProvider"
-          @edit="openEditImageModal"
-          @delete="deleteImageProvider"
-          @test="testImageProviderInList"
-        />
-      </div>
     </div>
-
-    <!-- 文本服务商弹窗 -->
-    <ProviderModal
-      :visible="showTextModal"
-      :isEditing="!!editingTextProvider"
-      :formData="textForm"
-      :testing="testingText"
-      :typeOptions="textTypeOptions"
-      providerCategory="text"
-      @close="closeTextModal"
-      @save="saveTextProvider"
-      @test="testTextConnection"
-      @update:formData="updateTextForm"
-    />
-
-    <!-- 图片服务商弹窗 -->
-    <ImageProviderModal
-      :visible="showImageModal"
-      :isEditing="!!editingImageProvider"
-      :formData="imageForm"
-      :testing="testingImage"
-      :typeOptions="imageTypeOptions"
-      @close="closeImageModal"
-      @save="saveImageProvider"
-      @test="testImageConnection"
-      @update:formData="updateImageForm"
-    />
 
     <!-- 用户级文本服务商弹窗（我的模型服务） -->
     <ProviderModal
@@ -276,10 +195,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import ProviderTable from '../components/settings/ProviderTable.vue'
 import ProviderModal from '../components/settings/ProviderModal.vue'
 import ImageProviderModal from '../components/settings/ImageProviderModal.vue'
-import { useProviderForm, textTypeOptions, imageTypeOptions } from '../composables/useProviderForm'
+import { textTypeOptions, imageTypeOptions } from '../composables/useProviderForm'
 import { useUserProviderForm } from '../composables/useUserProviderForm'
 import { useAuthStore } from '../stores/auth'
 import { getPlans, type Plan } from '../api'
@@ -289,8 +207,7 @@ import { getPlans, type Plan } from '../api'
  *
  * 功能：
  * - 账户管理：余额 / 订阅状态 / 礼品卡兑换 / 我的模型服务（用户级自定义服务商）
- * - 平台服务商配置（管理员）：管理文本与图片生成服务商
- * - 测试 API 连接
+ * 平台共享的服务商配置在管理后台「模型服务商」tab（仅管理员可见）
  */
 
 // 平台按量计费单价（分/张，即 ¥0.40），需与 backend/services/billing.py 保持一致
@@ -392,7 +309,7 @@ async function handleClearProvider(purpose: 'text' | 'image') {
   }
 }
 
-// ==================== 平台服务商配置 ====================
+// ==================== 套餐价格 ====================
 
 // 套餐价格展示（公开接口）
 const plans = ref<Plan[]>([])
@@ -405,60 +322,7 @@ async function loadPlans() {
   }
 }
 
-// 使用 composable 管理表单状态和逻辑
-const {
-  // 状态
-  loading,
-  testingText,
-  testingImage,
-
-  // 配置数据
-  textConfig,
-  imageConfig,
-
-  // 文本服务商弹窗
-  showTextModal,
-  editingTextProvider,
-  textForm,
-
-  // 图片服务商弹窗
-  showImageModal,
-  editingImageProvider,
-  imageForm,
-
-  // 方法
-  loadConfig,
-
-  // 文本服务商方法
-  activateTextProvider,
-  openAddTextModal,
-  openEditTextModal,
-  closeTextModal,
-  saveTextProvider,
-  deleteTextProvider,
-  testTextConnection,
-  testTextProviderInList,
-  updateTextForm,
-
-  // 图片服务商方法
-  activateImageProvider,
-  openAddImageModal,
-  openEditImageModal,
-  closeImageModal,
-  saveImageProvider,
-  deleteImageProvider,
-  testImageConnection,
-  testImageProviderInList,
-  updateImageForm
-} = useProviderForm()
-
 onMounted(() => {
-  // 平台服务商配置仅管理员需要（后端也已限制写权限）
-  if (auth.isAdmin) {
-    loadConfig()
-  } else {
-    loading.value = false
-  }
   loadPlans()
   // 用户资料（含我的模型服务脱敏配置）加载后回填表单
   auth.fetchProfile().then(() => {
@@ -500,16 +364,6 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* 加载状态 */
-.loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 80px 20px;
-  color: #666;
 }
 
 /* ==================== 我的账户 ==================== */
