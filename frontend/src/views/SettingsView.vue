@@ -2,7 +2,7 @@
   <div class="container">
     <div class="page-header">
       <h1 class="page-title">系统设置</h1>
-      <p class="page-subtitle">管理账户余额、API Key 与平台服务配置</p>
+      <p class="page-subtitle">管理账户余额、订阅与「我的模型服务」</p>
     </div>
 
     <div class="settings-container">
@@ -31,7 +31,7 @@
         <div class="section-header">
           <div>
             <h2 class="section-title">我的账户</h2>
-            <p class="section-desc">余额充值（礼品卡兑换）与个人 API Key 配置</p>
+            <p class="section-desc">余额充值（礼品卡兑换）与「我的模型服务」配置</p>
           </div>
         </div>
 
@@ -337,34 +337,7 @@ onMounted(() => {
   margin: 0 auto;
 }
 
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 20px;
-}
-
-.section-title {
-  font-size: 18px;
-  font-weight: 600;
-  margin-bottom: 4px;
-  color: #1a1a1a;
-}
-
-.section-desc {
-  font-size: 14px;
-  color: #666;
-  margin: 0;
-}
-
-/* 按钮样式 */
-.btn-small {
-  padding: 6px 12px;
-  font-size: 13px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
+/* section-header / section-title / section-desc / btn-small / empty-tip 已全局统一（components.css） */
 
 /* ==================== 我的账户 ==================== */
 
@@ -572,11 +545,5 @@ onMounted(() => {
   font-size: 12px;
   color: var(--text-secondary);
   margin-top: 4px;
-}
-
-.empty-tip {
-  text-align: center;
-  color: var(--text-secondary);
-  padding: 16px 0;
 }
 </style>

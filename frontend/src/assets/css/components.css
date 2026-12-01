@@ -144,6 +144,7 @@
   margin-bottom: 24px;
 }
 
+/* 统一 tab 样式：div / button 元素均可，button 重置默认边框与底色 */
 .tab-item {
   padding: 12px 4px;
   font-size: 15px;
@@ -152,6 +153,10 @@
   cursor: pointer;
   position: relative;
   transition: all 0.3s;
+  background: none;
+  border: none;
+  font-family: inherit;
+  line-height: inherit;
 }
 
 .tab-item:hover {
@@ -181,6 +186,43 @@
   vertical-align: text-bottom;
   margin-right: 2px;
   display: inline-block;
+}
+
+/* 卡片内小节标题（全局统一：AdminView / SettingsView 等共用） */
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.section-title {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--text-main);
+}
+
+.section-desc {
+  font-size: 14px;
+  color: var(--text-sub);
+  margin: 0;
+}
+
+/* 小号按钮（表格行内、卡片头部的次级操作） */
+.btn-small {
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+/* 空状态提示 */
+.empty-tip {
+  text-align: center;
+  color: var(--text-secondary);
+  padding: 32px 0;
+  font-size: 14px;
 }
 
 /* 加载动画 */

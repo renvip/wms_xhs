@@ -177,7 +177,7 @@ const canDelete = computed(() => Object.keys(props.providers).length > 1)
   color: var(--text-main, #1a1a1a);
 }
 
-/* 模型名称 */
+/* 模型名称（单行省略，长模型名不换行撑高行距） */
 .model-name {
   font-family: 'Monaco', 'Menlo', monospace;
   font-size: 12px;
@@ -185,14 +185,23 @@ const canDelete = computed(() => Object.keys(props.providers).length > 1)
   background: #f5f5f5;
   padding: 2px 6px;
   border-radius: 4px;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* API Key 显示 */
+/* API Key 显示（单行省略，避免长脱敏串换行破坏行高） */
 .apikey-masked {
   font-size: 12px;
   font-family: 'Monaco', 'Menlo', monospace;
   color: #6b7280;
-  word-break: break-all;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .apikey-masked.empty {

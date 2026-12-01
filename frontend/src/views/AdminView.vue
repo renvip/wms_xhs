@@ -545,6 +545,7 @@ onMounted(() => {
   loadPlans()
   loadCards()
   loadUsers()
+  loadConfig()
 })
 
 // ==================== 模型服务商（平台共享配置） ====================
@@ -603,27 +604,7 @@ const {
   margin: 0 auto;
 }
 
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 20px;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.section-title {
-  font-size: 18px;
-  font-weight: 600;
-  margin-bottom: 4px;
-  color: #1a1a1a;
-}
-
-.section-desc {
-  font-size: 14px;
-  color: #666;
-  margin: 0;
-}
+/* section-header / section-title / section-desc / btn-small / empty-tip 已全局统一（components.css） */
 
 .admin-table {
   width: 100%;
@@ -681,12 +662,6 @@ const {
 .badge-admin {
   color: var(--primary);
   font-weight: 600;
-}
-
-.empty-tip {
-  text-align: center;
-  color: var(--text-secondary);
-  padding: 24px 0;
 }
 
 .pager {
