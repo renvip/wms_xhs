@@ -307,7 +307,7 @@ def _test_provider_connection(provider_type: str, config: dict, purpose: str = '
         return _test_openai_compatible(config, test_prompt)
 
     elif provider_type == 'image_api':
-        return _test_image_api(config)
+        return _test_image_api(config, purpose=purpose)
 
     else:
         raise ValueError(f"不支持的类型: {provider_type}")
@@ -461,9 +461,26 @@ def _test_openai_compatible(config: dict, test_prompt: str) -> dict:
     return _check_response(result_text)
 
 
-def _test_image_api(config: dict) -> dict:
+def _test_image_api(config: dict, purpose: str = 'text') -> dict:
     """测试图片 API 连接"""
     import requests
+
+    if purpose == 'image':
+        # 真实生成一张最小图片，验证完整链路（含异步任务轮询）。
+        # 轻量 /v1/models 检查对异步任务制服务商（如 Right Code）不可用：
+        # 其任务接口是站点级路径，提交 base_url 带业务前缀（如 /draw）时必然 404。
+        from backend.generators.image_api import ImageApiGenerator
+        generator = ImageApiGenerator(config)
+        image_data = generator.generate_image(
+            prompt="a tiny solid red square, minimal, 64x64",
+            aspect_ratio="1:1"
+        )
+        if image_data and len(image_data) > 100:
+            return {
+                "success": True,
+                "message": f"图片链路测试成功！真实生成 {len(image_data)} bytes 图片数据"
+            }
+        raise Exception(f"生成返回异常数据（{len(image_data or b'')} bytes）")
 
     base_url = _normalize_base_url(config.get('base_url')) or 'https://api.openai.com'
     url = f"{base_url}/v1/models"

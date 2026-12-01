@@ -141,9 +141,21 @@ providers:
     base_url: https://open.bigmodel.cn/api/paas/v4
     model: cogview-3-flash
     image_size: 2K
+
+  # Right Code 绘图接口：异步任务制（提交返回 task_id，自动轮询取结果）
+  rightapi:
+    type: image_api
+    api_key: <Right Code API Key，rightapi.ai 获取>
+    base_url: https://www.right.codes/draw   # 业务前缀带上，任务查询自动推导到站点根
+    model: nano-banana-fast
+    async_poll: true          # 开启异步任务轮询
+    image_size: 2K            # 可选（1K/2K/4K，仅部分模型支持）
+    # poll_timeout: 300       # 可选：轮询超时秒数
+    # task_query_base_url: https://www.right.codes  # 可选：默认从 base_url 推导站点根
 ```
 
-> 图片服务商通用可选项：`response_format`（默认不发送；部分只认 b64_json 的服务商可设为 `b64_json`）。
+> 图片服务商通用可选项：`response_format`（默认不发送；部分只认 b64_json 的服务商可设为 `b64_json`）；
+> 异步任务制服务商加 `async_poll: true`（Right Code /draw 等，设置页表单有「异步任务模式」开关）。
 
 ### 高并发模式说明
 

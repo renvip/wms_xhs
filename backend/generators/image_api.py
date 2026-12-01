@@ -36,17 +36,27 @@ class ImageApiGenerator(ImageGeneratorBase):
     def __init__(self, config: Dict[str, Any]):
         super().__init__(config)
         logger.debug("初始化 ImageApiGenerator...")
+        # 测试连接等场景 config 字段可能显式为 None（key 存在但值空），
+        # dict.get 的默认值不生效，统一用 or 兜底
         # 去除末尾 /v1（rstrip 会把以 v/1 结尾的路径误截断）
-        _base = config.get('base_url', 'https://api.example.com').rstrip('/')
+        _base = (config.get('base_url') or 'https://api.example.com').rstrip('/')
         if _base.endswith('/v1'):
             _base = _base[:-3]
         self.base_url = _base
-        self.model = config.get('model', 'default-model')
-        self.default_aspect_ratio = config.get('default_aspect_ratio', '3:4')
-        self.image_size = config.get('image_size', '4K')
+        self.model = config.get('model') or 'default-model'
+        self.default_aspect_ratio = config.get('default_aspect_ratio') or '3:4'
+        self.image_size = config.get('image_size') or '4K'
+
+        # 异步任务制（如 Right Code /draw）：提交带 async=true 立即返回 task_id，
+        # 再轮询站点级 /v1/tasks/{task_id} 直到 completed 取结果
+        self.async_poll = bool(config.get('async_poll', False))
+        self.poll_timeout = int(config.get('poll_timeout') or 300)
+        self.poll_interval = float(config.get('poll_interval') or 2.5)
+        # 任务查询地址默认从 base_url 推导站点根（scheme://netloc），可显式覆盖
+        self.task_query_base_url = config.get('task_query_base_url') or ''
 
         # 支持自定义端点路径
-        endpoint_type = config.get('endpoint_type', '/v1/images/generations')
+        endpoint_type = config.get('endpoint_type') or '/v1/images/generations'
         # 兼容旧的简写格式
         if endpoint_type == 'images':
             endpoint_type = '/v1/images/generations'
@@ -57,7 +67,7 @@ class ImageApiGenerator(ImageGeneratorBase):
             endpoint_type = '/' + endpoint_type
         self.endpoint_type = endpoint_type
 
-        logger.info(f"ImageApiGenerator 初始化完成: base_url={self.base_url}, model={self.model}, endpoint={self.endpoint_type}")
+        logger.info(f"ImageApiGenerator 初始化完成: base_url={self.base_url}, model={self.model}, endpoint={self.endpoint_type}, async_poll={self.async_poll}")
 
     def validate_config(self) -> bool:
         """验证配置是否有效"""
@@ -132,18 +142,34 @@ class ImageApiGenerator(ImageGeneratorBase):
             "Content-Type": "application/json"
         }
 
-        payload = {
-            "model": model,
-            "prompt": prompt,
-            "aspect_ratio": aspect_ratio,
-            "image_size": self.image_size
-        }
+        if self.async_poll:
+            # 异步任务制服务商（如 Right Code /draw）：参数名与 OpenAI 标准不同
+            # （size=比例、imageSize=分辨率），且固定带 async=true；
+            # 非标字段 aspect_ratio/image_size 不发送，避免被网关校验拒绝。
+            payload = {
+                "model": model,
+                "prompt": prompt,
+                "n": 1,
+                "size": aspect_ratio,
+                "async": True,
+            }
+            # imageSize 仅部分模型（nano-banana / gpt-image vip）支持，显式配置才发送
+            image_size = self.config.get('image_size', '')
+            if image_size:
+                payload["imageSize"] = image_size
+        else:
+            payload = {
+                "model": model,
+                "prompt": prompt,
+                "aspect_ratio": aspect_ratio,
+                "image_size": self.image_size
+            }
 
-        # response_format 可配置：部分服务商（如智谱 CogView）不支持该参数或只返回 url。
-        # 默认不发送，由响应解析端同时兼容 b64_json 与 url 两种返回。
-        response_format = self.config.get('response_format', '')
-        if response_format:
-            payload["response_format"] = response_format
+            # response_format 可配置：部分服务商（如智谱 CogView）不支持该参数或只返回 url。
+            # 默认不发送，由响应解析端同时兼容 b64_json 与 url 两种返回。
+            response_format = self.config.get('response_format', '')
+            if response_format:
+                payload["response_format"] = response_format
 
         # 收集所有参考图片
         all_reference_images = []
@@ -197,37 +223,15 @@ class ImageApiGenerator(ImageGeneratorBase):
             )
 
         result = response.json()
-        logger.debug(f"  API 响应: data 长度={len(result.get('data', []))}")
+        logger.debug(f"  API 响应: data 长度={len(result.get('data', []) or [])}")
+
+        # 异步任务制：提交响应只带 task_id（即使未显式开启 async_poll 也兜底识别）
+        if not result.get("data") and result.get("task_id"):
+            logger.info(f"  服务商返回异步任务: task_id={result['task_id']}")
+            return self._poll_async_task(result["task_id"])
 
         if "data" in result and len(result["data"]):
-            item = result["data"][0]
-
-            if "b64_json" in item and item["b64_json"]:
-                b64_data_uri = item["b64_json"]
-                if b64_data_uri.startswith('data:'):
-                    b64_string = b64_data_uri.split(',', 1)[1]
-                else:
-                    b64_string = b64_data_uri
-                image_data = base64.b64decode(b64_string)
-                logger.info(f"✅ Image API 图片生成成功: {len(image_data)} bytes")
-                return image_data
-
-            # 兼容返回 url 的服务商（如智谱 CogView）：立即下载，URL 通常限时有效
-            if item.get("url"):
-                image_url = item["url"]
-                if image_url.startswith('data:'):
-                    b64_string = image_url.split(',', 1)[1]
-                    image_data = base64.b64decode(b64_string)
-                    logger.info(f"✅ Image API 图片生成成功(data URI): {len(image_data)} bytes")
-                    return image_data
-
-                logger.info(f"  返回为图片 URL，正在下载: {image_url[:100]}")
-                img_response = requests.get(image_url, timeout=120)
-                if img_response.status_code != 200:
-                    raise Exception(f"图片下载失败 (HTTP {img_response.status_code}): {image_url[:150]}")
-                image_data = img_response.content
-                logger.info(f"✅ Image API 图片下载成功: {len(image_data)} bytes")
-                return image_data
+            return self._extract_image_from_item(result["data"][0])
 
         logger.error(f"无法从响应中提取图片数据: {str(result)[:200]}")
         raise Exception(
@@ -237,6 +241,93 @@ class ImageApiGenerator(ImageGeneratorBase):
             "1. API返回格式与预期不符\n"
             "2. 该模型不支持当前请求参数\n"
             "建议：检查API文档确认返回格式要求"
+        )
+
+    def _site_root(self) -> str:
+        """从 base_url 推导站点根（scheme://netloc），用于站点级任务查询接口"""
+        from urllib.parse import urlparse
+        parsed = urlparse(self.base_url)
+        return f"{parsed.scheme}://{parsed.netloc}"
+
+    def _poll_async_task(self, task_id: str) -> bytes:
+        """
+        轮询异步绘图任务直到完成（Right Code 等异步任务制服务商）
+
+        任务查询为站点级接口：{站点根}/v1/tasks/{task_id}，不带 /draw 前缀。
+        完成响应按提交协议回译（Images 形状 {"created", "data": [...]}），
+        因此判断顺序为 data 优先，再看 status 是否 failed。
+        """
+        query_base = self.task_query_base_url or self._site_root()
+        query_url = f"{query_base}/v1/tasks/{task_id}"
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        logger.info(f"  开始轮询异步任务: {query_url} (间隔 {self.poll_interval}s, 超时 {self.poll_timeout}s)")
+
+        started = time.time()
+        while time.time() - started < self.poll_timeout:
+            resp = requests.get(query_url, headers=headers, timeout=30)
+            if resp.status_code != 200:
+                raise Exception(f"异步任务查询失败 (HTTP {resp.status_code}): {resp.text[:200]}")
+
+            result = resp.json()
+
+            # 完成形态：直接带 data（按提交协议回译，可能不含 status 字段）
+            if result.get("data"):
+                image_data = self._extract_image_from_item(result["data"][0])
+                logger.info(f"✅ 异步任务完成: task_id={task_id}")
+                return image_data
+
+            status = (result.get("status") or "").lower()
+            if status in ("failed", "error", "cancelled", "canceled"):
+                error = result.get("error")
+                err_msg = error.get("message") if isinstance(error, dict) else error
+                raise Exception(
+                    f"异步绘图任务失败: {err_msg or str(result)[:300]}\n"
+                    f"task_id: {task_id}"
+                )
+
+            # queued / in_progress / processing / 其他 → 继续轮询
+            time.sleep(self.poll_interval)
+
+        raise Exception(
+            f"异步绘图任务轮询超时（{self.poll_timeout}s）\n"
+            f"task_id: {task_id}\n"
+            "可能原因：\n"
+            "1. 服务端排队拥挤，可稍后重试\n"
+            "2. 可在服务商配置中调大 poll_timeout"
+        )
+
+    def _extract_image_from_item(self, item: dict) -> bytes:
+        """从 data 数组单项提取图片二进制：兼容 b64_json 与 url（含 data URI）"""
+        if item.get("b64_json"):
+            b64_data_uri = item["b64_json"]
+            if b64_data_uri.startswith('data:'):
+                b64_string = b64_data_uri.split(',', 1)[1]
+            else:
+                b64_string = b64_data_uri
+            image_data = base64.b64decode(b64_string)
+            logger.info(f"✅ Image API 图片生成成功: {len(image_data)} bytes")
+            return image_data
+
+        if item.get("url"):
+            image_url = item["url"]
+            if image_url.startswith('data:'):
+                b64_string = image_url.split(',', 1)[1]
+                image_data = base64.b64decode(b64_string)
+                logger.info(f"✅ Image API 图片生成成功(data URI): {len(image_data)} bytes")
+                return image_data
+
+            # 返回 url 的服务商：立即下载，URL 通常限时有效
+            logger.info(f"  返回为图片 URL，正在下载: {image_url[:100]}")
+            img_response = requests.get(image_url, timeout=120)
+            if img_response.status_code != 200:
+                raise Exception(f"图片下载失败 (HTTP {img_response.status_code}): {image_url[:150]}")
+            image_data = img_response.content
+            logger.info(f"✅ Image API 图片下载成功: {len(image_data)} bytes")
+            return image_data
+
+        raise Exception(
+            f"图片数据提取失败：data 项中未找到 b64_json 或 url。\n"
+            f"数据项: {str(item)[:300]}"
         )
 
     def _generate_via_chat_api(

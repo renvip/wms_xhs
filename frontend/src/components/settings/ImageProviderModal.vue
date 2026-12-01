@@ -92,6 +92,23 @@
           </span>
         </div>
 
+        <!-- 异步任务模式（仅 OpenAI 兼容接口） -->
+        <div class="form-group" v-if="showEndpointType">
+          <label class="toggle-label">
+            <span>异步任务模式</span>
+            <div
+              class="toggle-switch"
+              :class="{ active: formData.async_poll }"
+              @click="updateField('async_poll', !formData.async_poll)"
+            >
+              <div class="toggle-slider"></div>
+            </div>
+          </label>
+          <span class="form-hint">
+            适用于异步任务制 API（如 Right Code 绘图接口）：提交后立即返回 task_id，系统自动轮询任务接口取结果。Base URL 填业务前缀（如 https://www.right.codes/draw），任务查询自动推导到站点根。
+          </span>
+        </div>
+
         <!-- 高并发模式 -->
         <div class="form-group">
           <label class="toggle-label">
@@ -168,6 +185,7 @@ interface FormData {
   base_url: string
   model: string
   endpoint_type?: string
+  async_poll?: boolean
   high_concurrency?: boolean
   short_prompt?: boolean
 }
