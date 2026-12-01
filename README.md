@@ -151,8 +151,9 @@ providers:
     type: image_api
     api_key: <Right Code API Key，rightapi.ai 获取>
     base_url: https://www.right.codes   # Key 绑定渠道走根路径；带 /draw 前缀的渠道则填根+/draw
-    model: gpt-image-2         # GPT Image 系列 → OpenAI Images 协议（默认端点）
-    endpoint_type: /v1/images/generations
+    model: gpt-image-2         # 接口协议按模型名自动分配，无需手动配端点
+    # endpoint_type: auto      # 默认按模型推断：gpt-image* → OpenAI Images；
+                               # nano-banana / gemini-*-image → generateContent。也可手动指定
     async_poll: true           # 开启异步任务轮询
     # size: 1536x2048          # 可选：像素直传覆盖（默认按比例映射，宽高为 16 的倍数）
     # quality: high            # 可选：auto/low/medium/high（2.5/2.6 另支持 xhigh/max）

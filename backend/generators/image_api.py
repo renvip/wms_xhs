@@ -55,10 +55,14 @@ class ImageApiGenerator(ImageGeneratorBase):
         # 任务查询地址默认从 base_url 推导站点根（scheme://netloc），可显式覆盖
         self.task_query_base_url = config.get('task_query_base_url') or ''
 
-        # 支持自定义端点路径
-        endpoint_type = config.get('endpoint_type') or '/v1/images/generations'
+        # 端点路径：支持 auto（默认）——按模型名自动分配接口协议；
+        # 不同模型必须走对应协议（GPT Image 系 → OpenAI Images，Nano Banana 等
+        # Gemini 图像模型 → generateContent），选错接口网关直接拒绝
+        endpoint_type = (config.get('endpoint_type') or '').strip() or 'auto'
+        if endpoint_type == 'auto':
+            endpoint_type = self._infer_endpoint_by_model(self.model)
         # 兼容旧的简写格式
-        if endpoint_type == 'images':
+        elif endpoint_type == 'images':
             endpoint_type = '/v1/images/generations'
         elif endpoint_type == 'chat':
             endpoint_type = '/v1/chat/completions'
@@ -78,6 +82,20 @@ class ImageApiGenerator(ImageGeneratorBase):
         self.size_override = config.get('size') or ''
 
         logger.info(f"ImageApiGenerator 初始化完成: base_url={self.base_url}, model={self.model}, endpoint={self.endpoint_type}, async_poll={self.async_poll}")
+
+    @staticmethod
+    def _infer_endpoint_by_model(model: str) -> str:
+        """
+        按模型名自动分配接口协议（endpoint_type: auto 时调用）
+
+        - Nano Banana / Gemini 图像模型（gemini-nano-banana-2.1、
+          gemini-3-pro-image-preview 等）→ generateContent 协议
+        - 其余（gpt-image 系、flux 等）→ OpenAI Images 协议
+        """
+        name = (model or '').lower()
+        if 'nano-banana' in name or ('gemini' in name and 'image' in name):
+            return 'gemini_generate'
+        return '/v1/images/generations'
 
     def validate_config(self) -> bool:
         """验证配置是否有效"""

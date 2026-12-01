@@ -74,7 +74,14 @@
             :value="formData.model"
             @input="updateField('model', ($event.target as HTMLInputElement).value)"
             :placeholder="modelPlaceholder"
+            list="image-model-presets"
           />
+          <datalist id="image-model-presets">
+            <option v-for="m in modelPresets" :key="m.value" :value="m.value">{{ m.label }}</option>
+          </datalist>
+          <span class="form-hint" v-if="formData.type === 'image_api'">
+            接口协议按模型名自动分配：GPT Image 系走 OpenAI Images，Nano Banana / Gemini 图像模型走 generateContent
+          </span>
         </div>
 
         <!-- 端点路径（仅 OpenAI 兼容接口） -->
@@ -85,10 +92,14 @@
             class="form-input"
             :value="formData.endpoint_type"
             @input="updateField('endpoint_type', ($event.target as HTMLInputElement).value)"
-            placeholder="例如: /v1/images/generations 或 /v1/chat/completions"
+            placeholder="自动分配（按模型推断）"
+            list="image-endpoint-presets"
           />
+          <datalist id="image-endpoint-presets">
+            <option v-for="e in endpointPresets" :key="e.value" :value="e.value">{{ e.label }}</option>
+          </datalist>
           <span class="form-hint">
-            常用端点：/v1/images/generations（标准图片生成，GPT Image 系）、/v1/chat/completions（即梦等返回链接的 API）、gemini_draw（Nano Banana 等 Gemini 图像模型）
+            留空或 auto 即按模型自动分配；也可手动指定：/v1/images/generations（OpenAI Images）、gemini_draw（Gemini 图像模型）、/v1/chat/completions（即梦等）
           </span>
         </div>
 
@@ -105,7 +116,7 @@
             </div>
           </label>
           <span class="form-hint">
-            适用于异步任务制 API（如 Right Code 绘图接口）：提交后立即返回 task_id，系统自动轮询任务接口取结果。注意：模型名须与 Key 绑定渠道一致，GPT Image 系配 /v1/images/generations，Nano Banana 系配 gemini_draw；若报 403「仅允许访问绑定渠道」，尝试去掉 Base URL 的业务前缀（如 /draw）。
+            适用于异步任务制 API（如 Right Code 绘图接口）：提交后立即返回 task_id，系统自动轮询任务接口取结果。接口协议按模型名自动分配，无需手动配置；若报 403「仅允许访问绑定渠道」，尝试去掉 Base URL 的业务前缀（如 /draw）。
           </span>
         </div>
 
@@ -231,6 +242,34 @@ const showEndpointType = computed(() => {
   return props.formData.type === 'image_api'
 })
 
+// 常见图像模型预设（下拉建议，可自由输入其他模型）
+const modelPresets = [
+  { value: 'gpt-image-2', label: 'GPT Image 2 · OpenAI 协议' },
+  { value: 'gpt-image-2.5-flare', label: 'GPT Image 2.5 Flare · OpenAI 协议' },
+  { value: 'gpt-image-2.5-sunburst', label: 'GPT Image 2.5 Sunburst · OpenAI 协议' },
+  { value: 'gpt-image-2.6-flare', label: 'GPT Image 2.6 Flare · OpenAI 协议' },
+  { value: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst · OpenAI 协议' },
+  { value: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1 · Gemini 协议' },
+  { value: 'gemini-3-pro-image-preview', label: 'Gemini 3 Pro Image · Gemini 协议' }
+]
+
+// 端点预设（auto = 按模型名自动分配协议）
+const endpointPresets = [
+  { value: 'auto', label: '自动分配（按模型推断，推荐）' },
+  { value: '/v1/images/generations', label: 'OpenAI Images 协议' },
+  { value: 'gemini_draw', label: 'Gemini generateContent 协议' },
+  { value: '/v1/chat/completions', label: 'Chat 协议（即梦等）' }
+]
+
+// 按模型名推断协议（与后端 _infer_endpoint_by_model 一致，用于端点预览）
+function inferEndpoint(model: string): string {
+  const name = (model || '').toLowerCase()
+  if (name.includes('nano-banana') || (name.includes('gemini') && name.includes('image'))) {
+    return 'gemini'
+  }
+  return 'images'
+}
+
 // 模型占位符
 const modelPlaceholder = computed(() => {
   switch (props.formData.type) {
@@ -248,17 +287,19 @@ const previewUrl = computed(() => {
   if (!props.formData.base_url) return ''
 
   const baseUrl = props.formData.base_url.replace(/\/$/, '').replace(/\/v1$/, '')
-  const endpointType = props.formData.endpoint_type || '/v1/images/generations'
+  const endpointType = (props.formData.endpoint_type || 'auto').trim()
 
   switch (props.formData.type) {
-    case 'image_api':
-      if (endpointType === 'gemini_draw' || endpointType.includes('generateContent')) {
+    case 'image_api': {
+      const effective = endpointType === 'auto' ? inferEndpoint(props.formData.model) : endpointType
+      if (effective === 'gemini' || effective === 'gemini_generate' || effective === 'gemini_draw') {
         return `${baseUrl}/v1beta/models/${props.formData.model || '{model}'}:generateContent`
       }
-      if (endpointType.includes('chat')) {
+      if (effective.includes('chat')) {
         return `${baseUrl}/v1/chat/completions`
       }
-      return `${baseUrl}${endpointType || '/v1/images/generations'}`
+      return `${baseUrl}/v1/images/generations`
+    }
     case 'google_genai':
       return `${baseUrl}/v1beta/models/${props.formData.model || '{model}'}:generateImages`
     default:

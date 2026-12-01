@@ -128,7 +128,7 @@ export function useProviderForm() {
       model: '',
       high_concurrency: false,
       short_prompt: false,
-      endpoint_type: '/v1/images/generations',
+      endpoint_type: 'auto',
       async_poll: false,
       _has_api_key: false
     }
@@ -365,7 +365,7 @@ export function useProviderForm() {
       model: provider.model || '',
       high_concurrency: provider.high_concurrency || false,
       short_prompt: provider.short_prompt || false,
-      endpoint_type: provider.endpoint_type || '/v1/images/generations',
+      endpoint_type: provider.endpoint_type || 'auto',
       async_poll: provider.async_poll || false,
       _has_api_key: !!provider.api_key_masked
     }
