@@ -599,11 +599,6 @@ const {
 </script>
 
 <style scoped>
-.admin-container {
-  max-width: 1000px;
-  margin: 0 auto;
-}
-
 /* section-header / section-title / section-desc / btn-small / empty-tip 已全局统一（components.css） */
 
 .admin-table {

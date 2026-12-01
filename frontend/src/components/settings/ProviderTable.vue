@@ -112,7 +112,7 @@ const canDelete = computed(() => Object.keys(props.providers).length > 1)
 /* 表头 */
 .table-header {
   display: grid;
-  grid-template-columns: 80px 1fr 1fr 1.5fr 120px;
+  grid-template-columns: 84px minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.3fr) 128px;
   gap: 12px;
   padding: 12px 16px;
   background: #f9fafb;
@@ -126,7 +126,7 @@ const canDelete = computed(() => Object.keys(props.providers).length > 1)
 /* 表格行 */
 .table-row {
   display: grid;
-  grid-template-columns: 80px 1fr 1fr 1.5fr 120px;
+  grid-template-columns: 84px minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.3fr) 128px;
   gap: 12px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-color, #eee);

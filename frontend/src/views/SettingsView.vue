@@ -332,11 +332,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.settings-container {
-  max-width: 900px;
-  margin: 0 auto;
-}
-
 /* section-header / section-title / section-desc / btn-small / empty-tip 已全局统一（components.css） */
 
 /* ==================== 我的账户 ==================== */
