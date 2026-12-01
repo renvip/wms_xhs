@@ -88,7 +88,7 @@
             placeholder="例如: /v1/images/generations 或 /v1/chat/completions"
           />
           <span class="form-hint">
-            常用端点：/v1/images/generations（标准图片生成）、/v1/chat/completions（即梦等返回链接的 API）
+            常用端点：/v1/images/generations（标准图片生成，GPT Image 系）、/v1/chat/completions（即梦等返回链接的 API）、gemini_draw（Nano Banana 等 Gemini 图像模型）
           </span>
         </div>
 
@@ -105,7 +105,7 @@
             </div>
           </label>
           <span class="form-hint">
-            适用于异步任务制 API（如 Right Code 绘图接口）：提交后立即返回 task_id，系统自动轮询任务接口取结果。Base URL 填业务前缀（如 https://www.right.codes/draw），任务查询自动推导到站点根。
+            适用于异步任务制 API（如 Right Code 绘图接口）：提交后立即返回 task_id，系统自动轮询任务接口取结果。注意：模型名须与 Key 绑定渠道一致，GPT Image 系配 /v1/images/generations，Nano Banana 系配 gemini_draw；若报 403「仅允许访问绑定渠道」，尝试去掉 Base URL 的业务前缀（如 /draw）。
           </span>
         </div>
 
@@ -252,10 +252,13 @@ const previewUrl = computed(() => {
 
   switch (props.formData.type) {
     case 'image_api':
+      if (endpointType === 'gemini_draw' || endpointType.includes('generateContent')) {
+        return `${baseUrl}/v1beta/models/${props.formData.model || '{model}'}:generateContent`
+      }
       if (endpointType.includes('chat')) {
         return `${baseUrl}/v1/chat/completions`
       }
-      return `${baseUrl}/v1/images/generations`
+      return `${baseUrl}${endpointType || '/v1/images/generations'}`
     case 'google_genai':
       return `${baseUrl}/v1beta/models/${props.formData.model || '{model}'}:generateImages`
     default:

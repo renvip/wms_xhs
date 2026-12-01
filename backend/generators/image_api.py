@@ -62,10 +62,20 @@ class ImageApiGenerator(ImageGeneratorBase):
             endpoint_type = '/v1/images/generations'
         elif endpoint_type == 'chat':
             endpoint_type = '/v1/chat/completions'
+        elif endpoint_type == 'gemini_draw':
+            # Gemini 图像模型（Nano Banana 系列）：generateContent 协议
+            endpoint_type = 'gemini_generate'
+        elif endpoint_type == 'gemini' and 'generateContent' in (config.get('base_url') or ''):
+            endpoint_type = 'gemini_generate'
         # 确保以 / 开头
-        if not endpoint_type.startswith('/'):
+        if endpoint_type != 'gemini_generate' and not endpoint_type.startswith('/'):
             endpoint_type = '/' + endpoint_type
         self.endpoint_type = endpoint_type
+
+        # 异步 OpenAI 协议的图片编辑端点（带参考图时使用，JSON 传图支持异步）
+        self.edits_endpoint = config.get('edits_endpoint') or '/v1/images/edits'
+        # 显式配置 size 时直接透传（如 rightapi GPT Image 系列要求像素值 1536x2048）
+        self.size_override = config.get('size') or ''
 
         logger.info(f"ImageApiGenerator 初始化完成: base_url={self.base_url}, model={self.model}, endpoint={self.endpoint_type}, async_poll={self.async_poll}")
 
@@ -120,10 +130,12 @@ class ImageApiGenerator(ImageGeneratorBase):
         if model is None:
             model = self.model
 
-        logger.info(f"Image API 生成图片: model={model}, aspect_ratio={aspect_ratio}, endpoint={self.endpoint_type}")
+        logger.info(f"Image API 生成图片: model={model}, aspect_ratio={aspect_ratio}, endpoint={self.endpoint_type}, async_poll={self.async_poll}")
 
         # 根据端点类型选择不同的生成方式
-        if 'chat' in self.endpoint_type or 'completions' in self.endpoint_type:
+        if self.endpoint_type == 'gemini_generate':
+            return self._generate_via_gemini_api(prompt, aspect_ratio, model, reference_image, reference_images)
+        elif 'chat' in self.endpoint_type or 'completions' in self.endpoint_type:
             return self._generate_via_chat_api(prompt, aspect_ratio, model, reference_image, reference_images)
         else:
             return self._generate_via_images_api(prompt, aspect_ratio, model, reference_image, reference_images)
@@ -143,20 +155,21 @@ class ImageApiGenerator(ImageGeneratorBase):
         }
 
         if self.async_poll:
-            # 异步任务制服务商（如 Right Code /draw）：参数名与 OpenAI 标准不同
-            # （size=比例、imageSize=分辨率），且固定带 async=true；
+            # 异步任务制服务商（如 Right Code /draw）：固定带 async=true，
             # 非标字段 aspect_ratio/image_size 不发送，避免被网关校验拒绝。
+            # GPT Image 系列的 size 是像素值（宽高需为 16 的倍数）；
+            # 配置 size 可直接覆盖，否则按比例查内置映射表。
             payload = {
                 "model": model,
                 "prompt": prompt,
                 "n": 1,
-                "size": aspect_ratio,
+                "size": self.size_override or self._ratio_to_pixels(aspect_ratio),
                 "async": True,
             }
-            # imageSize 仅部分模型（nano-banana / gpt-image vip）支持，显式配置才发送
-            image_size = self.config.get('image_size', '')
-            if image_size:
-                payload["imageSize"] = image_size
+            # quality 档位（gpt-image 系列 auto/low/medium/high/xhigh/max），配置才发送
+            quality = self.config.get('quality', '')
+            if quality:
+                payload["quality"] = quality
         else:
             payload = {
                 "model": model,
@@ -179,6 +192,7 @@ class ImageApiGenerator(ImageGeneratorBase):
             all_reference_images.append(reference_image)
 
         # 如果有参考图片，添加到 image 数组
+        has_reference = False
         if all_reference_images:
             logger.debug(f"  添加 {len(all_reference_images)} 张参考图片")
             image_uris = []
@@ -190,6 +204,7 @@ class ImageApiGenerator(ImageGeneratorBase):
                 image_uris.append(data_uri)
 
             payload["image"] = image_uris
+            has_reference = True
 
             ref_count = len(all_reference_images)
             enhanced_prompt = f"""参考提供的 {ref_count} 张图片的风格（色彩、光影、构图、氛围），生成一张新图片。
@@ -203,7 +218,17 @@ class ImageApiGenerator(ImageGeneratorBase):
 4. 如果参考图中有人物或产品，可以适当融入"""
             payload["prompt"] = enhanced_prompt
 
-        api_url = f"{self.base_url}{self.endpoint_type}"
+        # 异步任务制下，带参考图必须走图片编辑端点（如 Right Code：
+        # /v1/images/generations 不接收 image 字段，编辑走 /v1/images/edits），
+        # JSON 传图（data URL 数组）支持异步任务
+        endpoint_path = self.endpoint_type
+        if self.async_poll and has_reference and 'images/generations' in endpoint_path:
+            endpoint_path = self.edits_endpoint
+            if not endpoint_path.startswith('/'):
+                endpoint_path = '/' + endpoint_path
+            logger.info(f"  带参考图，切换到图片编辑端点: {endpoint_path}")
+
+        api_url = f"{self.base_url}{endpoint_path}"
         logger.debug(f"  发送请求到: {api_url}")
         response = requests.post(api_url, headers=headers, json=payload, timeout=300)
 
@@ -225,6 +250,13 @@ class ImageApiGenerator(ImageGeneratorBase):
         result = response.json()
         logger.debug(f"  API 响应: data 长度={len(result.get('data', []) or [])}")
 
+        # 提交阶段直接失败（参数错误/余额不足/上游拒绝）：status=failed 立即抛错，
+        # 不进轮询（该任务可能已不可查询）
+        if result.get("status") == "failed" and not result.get("data"):
+            error = result.get("error")
+            err_msg = error.get("message") if isinstance(error, dict) else error
+            raise Exception(f"绘图任务提交失败: {err_msg or str(result)[:300]}")
+
         # 异步任务制：提交响应只带 task_id（即使未显式开启 async_poll 也兜底识别）
         if not result.get("data") and result.get("task_id"):
             logger.info(f"  服务商返回异步任务: task_id={result['task_id']}")
@@ -243,6 +275,25 @@ class ImageApiGenerator(ImageGeneratorBase):
             "建议：检查API文档确认返回格式要求"
         )
 
+    def _ratio_to_pixels(self, aspect_ratio: str) -> str:
+        """
+        宽高比转像素尺寸（GPT Image 系列要求像素值，且宽高须为 16 的倍数，
+        总像素 655,360~8,294,400）。无匹配映射时原样返回比例串（部分服务商支持）。
+        """
+        mapping = {
+            "1:1": "2048x2048",
+            "3:4": "1536x2048",   # 小红书标准竖图，精确 3:4
+            "4:3": "2048x1536",
+            "2:3": "1024x1536",
+            "3:2": "1536x1024",
+            "4:5": "1280x1600",
+            "5:4": "1600x1280",
+            "9:16": "1152x2048",
+            "16:9": "2048x1152",
+            "21:9": "2688x1152",
+        }
+        return mapping.get(aspect_ratio, aspect_ratio)
+
     def _site_root(self) -> str:
         """从 base_url 推导站点根（scheme://netloc），用于站点级任务查询接口"""
         from urllib.parse import urlparse
@@ -254,8 +305,8 @@ class ImageApiGenerator(ImageGeneratorBase):
         轮询异步绘图任务直到完成（Right Code 等异步任务制服务商）
 
         任务查询为站点级接口：{站点根}/v1/tasks/{task_id}，不带 /draw 前缀。
-        完成响应按提交协议回译（Images 形状 {"created", "data": [...]}），
-        因此判断顺序为 data 优先，再看 status 是否 failed。
+        完成响应按提交协议回译：OpenAI 请求返回 Images 形状（{"created", "data"}），
+        Gemini 请求返回 generateContent 形状（{"candidates"}），判断顺序 data → candidates → status。
         """
         query_base = self.task_query_base_url or self._site_root()
         query_url = f"{query_base}/v1/tasks/{task_id}"
@@ -270,14 +321,20 @@ class ImageApiGenerator(ImageGeneratorBase):
 
             result = resp.json()
 
-            # 完成形态：直接带 data（按提交协议回译，可能不含 status 字段）
+            # 完成形态（OpenAI 协议回译）：直接带 data，可能不含 status 字段
             if result.get("data"):
                 image_data = self._extract_image_from_item(result["data"][0])
                 logger.info(f"✅ 异步任务完成: task_id={task_id}")
                 return image_data
 
+            # 完成形态（Gemini 协议回译）：candidates[].content.parts[].text 即图片 URL/data URI
+            if result.get("candidates"):
+                image_data = self._extract_image_from_gemini(result)
+                logger.info(f"✅ 异步任务完成: task_id={task_id}")
+                return image_data
+
             status = (result.get("status") or "").lower()
-            if status in ("failed", "error", "cancelled", "canceled"):
+            if status in ("failed", "error", "expired", "cancelled", "canceled"):
                 error = result.get("error")
                 err_msg = error.get("message") if isinstance(error, dict) else error
                 raise Exception(
@@ -294,6 +351,32 @@ class ImageApiGenerator(ImageGeneratorBase):
             "可能原因：\n"
             "1. 服务端排队拥挤，可稍后重试\n"
             "2. 可在服务商配置中调大 poll_timeout"
+        )
+
+    def _extract_image_from_gemini(self, result: dict) -> bytes:
+        """从 Gemini generateContent 形状响应提取图片（parts[].text 为图片 URL 或 data URI）"""
+        candidates = result.get("candidates") or []
+        if candidates:
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            for part in parts:
+                text = part.get("text") or ""
+                text = text.strip()
+                if text.startswith("data:"):
+                    b64_string = text.split(',', 1)[1]
+                    image_data = base64.b64decode(b64_string)
+                    logger.info(f"✅ Gemini 图片提取成功(data URI): {len(image_data)} bytes")
+                    return image_data
+                if text.startswith("http://") or text.startswith("https://"):
+                    return self._download_image(text)
+                # inline_data 形态（部分网关直接回内联数据）
+                inline = part.get("inline_data") or part.get("inlineData")
+                if inline and inline.get("data"):
+                    image_data = base64.b64decode(inline["data"])
+                    logger.info(f"✅ Gemini 图片提取成功(inline_data): {len(image_data)} bytes")
+                    return image_data
+        raise Exception(
+            f"无法从 Gemini 响应中提取图片数据。\n"
+            f"API响应片段: {str(result)[:500]}"
         )
 
     def _extract_image_from_item(self, item: dict) -> bytes:
@@ -328,6 +411,111 @@ class ImageApiGenerator(ImageGeneratorBase):
         raise Exception(
             f"图片数据提取失败：data 项中未找到 b64_json 或 url。\n"
             f"数据项: {str(item)[:300]}"
+        )
+
+    def _generate_via_gemini_api(
+        self,
+        prompt: str,
+        aspect_ratio: str,
+        model: str,
+        reference_image: Optional[bytes] = None,
+        reference_images: Optional[List[bytes]] = None
+    ) -> bytes:
+        """
+        通过 Gemini generateContent 协议生成图片（Nano Banana 系列图像模型）
+
+        端点：{base_url}/v1beta/models/{model}:generateContent
+        文生图与参考图编辑走同一接口：参考图作为 inline_data 加入 parts。
+        异步任务制（async_poll）时带 async=true，提交返回 task_id 后进轮询；
+        轮询完成响应为 generateContent 形状（candidates），由 _extract_image_from_gemini 解析。
+        """
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
+
+        parts = [{"text": prompt}]
+
+        # 参考图：inline_data 传纯 base64（不带 data URI 前缀），统一压成 png
+        all_reference_images = []
+        if reference_images and len(reference_images) > 0:
+            all_reference_images.extend(reference_images)
+        if reference_image and reference_image not in all_reference_images:
+            all_reference_images.append(reference_image)
+
+        if all_reference_images:
+            logger.debug(f"  添加 {len(all_reference_images)} 张参考图片 (inline_data)")
+            for idx, img_data in enumerate(all_reference_images):
+                compressed_img = compress_image(img_data, max_size_kb=200)
+                logger.debug(f"  参考图 {idx}: {len(img_data)} -> {len(compressed_img)} bytes")
+                base64_image = base64.b64encode(compressed_img).decode('utf-8')
+                parts.append({
+                    "inline_data": {
+                        "mime_type": "image/png",
+                        "data": base64_image
+                    }
+                })
+
+            ref_count = len(all_reference_images)
+            parts[0]["text"] = f"""参考提供的 {ref_count} 张图片的风格（色彩、光影、构图、氛围），生成一张新图片。
+
+新图片内容：{prompt}
+
+要求：
+1. 保持相似的色调和氛围
+2. 使用相似的光影处理
+3. 保持一致的画面质感
+4. 如果参考图中有人物或产品，可以适当融入"""
+
+        payload = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {
+                "imageConfig": {
+                    "aspectRatio": aspect_ratio,
+                    "imageSize": self.image_size
+                }
+            }
+        }
+        if self.async_poll:
+            payload["async"] = True
+
+        api_url = f"{self.base_url}/v1beta/models/{model}:generateContent"
+        logger.info(f"Gemini generateContent 生成图片: {api_url}, model={model}, async_poll={self.async_poll}")
+        response = requests.post(api_url, headers=headers, json=payload, timeout=300)
+
+        if response.status_code != 200:
+            error_detail = response.text[:500]
+            logger.error(f"Gemini API 请求失败: status={response.status_code}, error={error_detail}")
+            raise Exception(
+                f"Gemini API 请求失败 (状态码: {response.status_code})\n"
+                f"错误详情: {error_detail}\n"
+                f"请求地址: {api_url}\n"
+                "可能原因：\n"
+                "1. API密钥无效或已过期\n"
+                "2. 模型名称与渠道不匹配（Gemini 图像模型须选 generateContent 接口）\n"
+                "3. API服务端错误"
+            )
+
+        result = response.json()
+
+        # 提交阶段直接失败：status=failed 立即抛错，不进轮询
+        if result.get("status") == "failed" and not result.get("candidates"):
+            error = result.get("error")
+            err_msg = error.get("message") if isinstance(error, dict) else error
+            raise Exception(f"绘图任务提交失败: {err_msg or str(result)[:300]}")
+
+        # 异步任务制：提交响应只带 task_id（即使未显式开启 async_poll 也兜底识别）
+        if not result.get("candidates") and result.get("task_id"):
+            logger.info(f"  服务商返回异步任务: task_id={result['task_id']}")
+            return self._poll_async_task(result["task_id"])
+
+        # 同步返回：candidates 形状直接解析
+        if result.get("candidates"):
+            return self._extract_image_from_gemini(result)
+
+        raise Exception(
+            f"无法从 Gemini 响应中提取图片数据。\n"
+            f"API响应片段: {str(result)[:500]}"
         )
 
     def _generate_via_chat_api(

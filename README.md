@@ -142,20 +142,36 @@ providers:
     model: cogview-3-flash
     image_size: 2K
 
-  # Right Code 绘图接口：异步任务制（提交返回 task_id，自动轮询取结果）
-  rightapi:
+  # Right Code 绘图接口：异步任务制（提交返回 task_id，自动轮询取结果）。
+  # 注意：① 不同模型必须选对接口——GPT Image 系走 OpenAI Images 协议，
+  # Nano Banana（Gemini）系走 generateContent 协议，模型名须与 Key 绑定渠道一致；
+  # ② base_url 是否带业务前缀（如 /draw）取决于 Key 绑定的渠道：
+  # 遇到 403「API Key 仅允许访问绑定渠道」时，先尝试去掉前缀走站点根路径
+  rightapi_gpt_image:
     type: image_api
     api_key: <Right Code API Key，rightapi.ai 获取>
-    base_url: https://www.right.codes/draw   # 业务前缀带上，任务查询自动推导到站点根
-    model: nano-banana-fast
-    async_poll: true          # 开启异步任务轮询
-    image_size: 2K            # 可选（1K/2K/4K，仅部分模型支持）
-    # poll_timeout: 300       # 可选：轮询超时秒数
-    # task_query_base_url: https://www.right.codes  # 可选：默认从 base_url 推导站点根
+    base_url: https://www.right.codes   # Key 绑定渠道走根路径；带 /draw 前缀的渠道则填根+/draw
+    model: gpt-image-2         # GPT Image 系列 → OpenAI Images 协议（默认端点）
+    endpoint_type: /v1/images/generations
+    async_poll: true           # 开启异步任务轮询
+    # size: 1536x2048          # 可选：像素直传覆盖（默认按比例映射，宽高为 16 的倍数）
+    # quality: high            # 可选：auto/low/medium/high（2.5/2.6 另支持 xhigh/max）
+    # poll_timeout: 300        # 可选：轮询超时秒数
+
+  rightapi_nano_banana:
+    type: image_api
+    api_key: <Right Code API Key>
+    base_url: https://www.right.codes
+    model: gemini-nano-banana-2.1   # Nano Banana（Gemini）系 → generateContent 协议
+    endpoint_type: gemini_draw      # 简写，等价 /v1beta/models/{model}:generateContent
+    async_poll: true
+    image_size: 4K             # Gemini imageConfig（1K/2K/4K）
 ```
 
 > 图片服务商通用可选项：`response_format`（默认不发送；部分只认 b64_json 的服务商可设为 `b64_json`）；
-> 异步任务制服务商加 `async_poll: true`（Right Code /draw 等，设置页表单有「异步任务模式」开关）。
+> 异步任务制服务商加 `async_poll: true`（Right Code /draw 等，设置页表单有「异步任务模式」开关）；
+> 带参考图时异步模式自动改走 `/v1/images/edits` 图片编辑端点（JSON 传图支持异步）；
+> Gemini 图像模型（Nano Banana 系）端点填 `gemini_draw`。
 
 ### 高并发模式说明
 
